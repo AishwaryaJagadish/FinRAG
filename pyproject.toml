@@ -1,7 +1,7 @@
 [project]
 name = "finrag"
 version = "0.1.0"
-description = "Cited financial question answering over SEC 10-K and 10-Q filings."
+description = "Answer questions from SEC 10-K and 10-Q filings, with the page cited."
 readme = "README.md"
 requires-python = ">=3.11"
 

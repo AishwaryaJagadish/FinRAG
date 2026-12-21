@@ -5,6 +5,9 @@ def test_calculate_and_margin():
     assert calculate("((72.4 - 70.1) / 70.1) * 100")["result"] != 0
     assert round(margin(25, 100)["result"], 2) == 25
     assert round(pct_change(100, 110)["result"], 2) == 10
+    assert round(calculate("margin(25, 100)")["result"], 2) == 25
+    expected = (75.4 / 73.9 * 100) - (73.9 / 71.7 * 100)
+    assert round(calculate("margin(75.4, 73.9) - margin(73.9, 71.7)")["result"], 2) == round(expected, 2)
 
 
 def test_find_row_values():

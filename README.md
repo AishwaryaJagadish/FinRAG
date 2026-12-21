@@ -1,23 +1,29 @@
 # FinRAG
 
-Cited financial question answering over SEC 10-K and 10-Q filings.
+I built this to answer questions from SEC 10-K and 10-Q filings without losing the page number. A normal chatbot is bad at this. The useful numbers sit in tables, and if you chunk the filing like plain text the rows get split up.
 
-Ask a question like *How did Apple’s services margin change over the last three years, and what did management say drove it?* FinRAG retrieves the filing, keeps the tables intact, computes the figure, and cites the page.
+Example question:
 
-![FinRAG answering Apple’s services margin question with page citations](assets/finrag-ui.png)
+> How did Apple's services margin change over the last three years, and what did management say drove it?
 
-## Highlights
+FinRAG downloads the filing from EDGAR, keeps the tables intact, pulls the margin row, does the subtraction, and cites the page.
 
-- EDGAR ingest for the fiscal years named in the question
-- Table-aware chunks so MD&A, footnotes, and financial tables stay together
-- Hybrid retrieval: BM25 + dense vectors, then reranking
-- Calculator tools for margins, percent changes, and unit conversion
-- Page-level citations on every extracted figure
-- A local UI that shows the answer, the calculation, and the source tables
+![FinRAG answering the Apple services margin question](assets/finrag-ui.png)
 
-## Demo
+## What it does
 
-**Apple services margin**
+- Downloads 10-K / 10-Q filings from EDGAR for the years in the question
+- Parses HTML tables into markdown and keeps footnotes with the table
+- Searches with BM25 plus a dense index, then reranks
+- Uses a local Llama 3.1 model, or OpenAI if you set a key
+- Lets the model call search, table, and calculator tools
+- Shows the answer, the math, and the filing page in a small local UI
+
+The first version I tried just stuffed retrieved text into a prompt. It mixed up Products and Services rows, and it sometimes treated a margin change as a percent change. The calculator tools are there so the model does not have to do the arithmetic itself.
+
+## Sample output
+
+Apple services margin, from the FY2026 10-K:
 
 | Year | Services margin |
 | --- | --- |
@@ -25,33 +31,31 @@ Ask a question like *How did Apple’s services margin change over the last thre
 | FY2025 | 75.40% |
 | FY2026 | 76.20% |
 
-Change from FY2024 to FY2026: **+2.30 percentage points**.  
-Source: AAPL 10-K FY2026, Item 7, p.26.
+That is up 2.30 percentage points from FY2024 to FY2026. The row is on page 26 of Item 7.
 
-**3M capital expenditure**
+For 3M, FY2018 purchases of property, plant and equipment come back as $1,577 million from the cash flow table on page 48.
 
-FY2018 purchases of property, plant and equipment: **$1,577 million**.  
-Source: MMM 10-K FY2018, Item 7, p.48.
+## How a question is answered
 
-## Architecture
+1. Match the company name or ticker to a CIK and download the filings.
+2. Split the HTML into text chunks and table chunks. Each chunk keeps the item section and page.
+3. Build a BM25 index and a TF-IDF / SVD index.
+4. The model writes a couple of search queries and the table labels it wants.
+5. Retrieve, then let the model call `search_filings`, `read_table`, and `calculate`.
+6. Return the figure, the change if the question asked for one, and the citation.
 
 ```mermaid
 flowchart LR
-  Q[Question] --> E[EDGAR 10-K / 10-Q]
-  E --> C[Table-aware chunks]
-  C --> R[Hybrid retrieve + rerank]
-  R --> A[Cited answer]
-  R --> T[Calculator tools]
-  T --> A
+  Q[Question] --> D[EDGAR download]
+  D --> P[Parse tables]
+  P --> I[Index]
+  I --> M[Llama 3.1]
+  M --> T[Search / table / calculator]
+  T --> M
+  M --> A[Answer + page]
 ```
 
-1. **Ingest.** Resolve the ticker to a CIK and download the needed filings.
-2. **Parse.** Convert HTML tables to markdown, keep footnotes, and record Item sections and pages.
-3. **Index.** Store chunks with BM25 scores and dense vectors.
-4. **Retrieve.** Expand metric queries, fuse keyword and dense ranks, and rerank.
-5. **Answer.** Extract figures, run the calculator, and attach citations.
-
-## Quickstart
+## Run it
 
 ```bash
 git clone https://github.com/AishwaryaJagadish/FinRAG.git
@@ -62,39 +66,45 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Set `SEC_USER_AGENT` in `.env` to a string with your real email. SEC EDGAR requires a declared contact.
+SEC will reject the download if `SEC_USER_AGENT` is missing a real email. Put yours in `.env`.
+
+I run the model locally with Ollama:
 
 ```bash
+ollama pull llama3.1
 python -m finrag ingest AAPL
 python -m finrag serve
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
+Then open http://127.0.0.1:8000.
+
+You can also ask from the terminal:
 
 ```bash
 python -m finrag ask "How did Apple's services margin change over the last three years, and what did management say drove it?"
-python -m finrag eval --company 3M --limit 8
 python -m pytest
 ```
 
-`OPENAI_API_KEY` is optional. With a key, the model uses the same search and calculator tools. Without a key, FinRAG still retrieves filings, extracts table values, and returns cited answers.
+If `OPENAI_API_KEY` is set, that model is used instead of Ollama.
 
-## Evaluation
+## Eval
 
-On 8 open-source FinanceBench questions for 3M, cited answers recovered the gold figure 75% of the time. The check is built around extraction: FY2018 capex comes back as `$1,577 million` from the cash-flow table, with the filing page attached.
+I ran 8 open FinanceBench questions for 3M. The cited answers got the gold figure 6 times. The useful check for me was the capex question: the cash flow table has the number as a negative purchase, so the answer has to flip the sign and still cite the page.
 
-## Project layout
+This is a small slice, not a full FinanceBench score.
+
+## Layout
 
 ```text
-finrag/     pipeline, retrieval, agent, API, eval
+finrag/     ingest, parse, retrieval, model tools, API
 web/        local UI
-assets/     README screenshot
-tests/      parser and calculator checks
+tests/      parser and calculator tests
+assets/     screenshot
 ```
 
 ## Stack
 
-Python, FastAPI, BeautifulSoup, BM25, scikit-learn, SEC EDGAR.
+Python, FastAPI, BeautifulSoup, rank-bm25, scikit-learn, Ollama, SEC EDGAR.
 
 ## License
 

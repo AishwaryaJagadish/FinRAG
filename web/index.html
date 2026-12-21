@@ -9,9 +9,9 @@
   <body>
     <header class="topbar">
       <div>
-        <p class="eyebrow">SEC filings · cited answers</p>
+        <p class="eyebrow">SEC 10-K and 10-Q filings</p>
         <h1>FinRAG</h1>
-        <p class="lede">Ask a financial question. FinRAG retrieves the 10-K or 10-Q, computes the figure, and cites the page.</p>
+        <p class="lede">Ask a question about a filing. FinRAG finds the table, does the math, and cites the page.</p>
       </div>
       <div class="status" id="status">Loading index…</div>
     </header>
@@ -20,7 +20,7 @@
       <div class="step"><span>1</span> EDGAR ingest</div>
       <div class="step"><span>2</span> Table-aware chunks</div>
       <div class="step"><span>3</span> Hybrid retrieve</div>
-      <div class="step"><span>4</span> Calculate</div>
+      <div class="step"><span>4</span> Read tables</div>
       <div class="step"><span>5</span> Cite pages</div>
     </section>
 
@@ -51,13 +51,14 @@
       </aside>
 
       <section class="panel chat">
-        <h2>Ask the filings</h2>
+        <h2>Ask a question</h2>
         <form id="ask-form">
           <textarea id="question" rows="4" placeholder="How did Apple's services margin change over the last three years, and what did management say drove it?"></textarea>
-          <button type="submit">Retrieve and answer</button>
+          <button type="submit">Get answer</button>
         </form>
         <div id="trace" class="trace"></div>
-        <article id="answer" class="answer empty">Answers show the calculation and a citation for every figure.</article>
+        <ol id="agent-steps" class="agent-steps"></ol>
+        <article id="answer" class="answer empty">The answer will show the figure, the calculation, and the filing page.</article>
         <div id="citations" class="citations"></div>
       </section>
 

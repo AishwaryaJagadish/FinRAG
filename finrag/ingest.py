@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from finrag.config import INDEX_DIR, RAW_DIR
+from finrag.config import DEMO_CHUNKS, INDEX_DIR, RAW_DIR
 from finrag.edgar import EdgarClient
 from finrag.parse import chunk_filing, load_filing_meta, naive_chunks
 from finrag.retrieve import INDEX, HybridIndex
@@ -81,4 +81,13 @@ def rebuild_index(mode: str = "finrag", name: str = "default") -> dict:
 
 
 def load_default_index() -> bool:
-    return INDEX.load("default")
+    if INDEX.load("default"):
+        return True
+    if not DEMO_CHUNKS.exists():
+        return False
+    chunks = json.loads(DEMO_CHUNKS.read_text())
+    if not chunks:
+        return False
+    INDEX.build(chunks, mode="finrag")
+    INDEX.save("default")
+    return True

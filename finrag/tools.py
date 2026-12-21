@@ -26,8 +26,21 @@ class CalcError(ValueError):
 
 
 def calculate(expression: str) -> dict[str, Any]:
+    raw = expression.strip()
+    rewritten = re.sub(
+        r"margin\(\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\)",
+        r"((\1)/(\2)*100)",
+        raw,
+        flags=re.I,
+    )
+    rewritten = re.sub(
+        r"percent_change\(\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\)",
+        r"(((\2)-(\1))/(\1)*100)",
+        rewritten,
+        flags=re.I,
+    )
     cleaned = (
-        expression.replace(",", "")
+        rewritten.replace(",", "")
         .replace("$", "")
         .replace("%", "")
         .replace("×", "*")
@@ -146,7 +159,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "search_filings",
-            "description": "Search indexed SEC filings for passages and tables relevant to a question.",
+            "description": "Search indexed SEC 10-K and 10-Q filings for passages and tables relevant to a question.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -154,6 +167,24 @@ TOOL_SCHEMAS = [
                     "ticker": {"type": "string"},
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_table",
+            "description": "Extract a financial table row and its yearly values from retrieved filing evidence.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "labels": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Row labels to look for, such as Services or Purchases of property, plant and equipment.",
+                    }
+                },
+                "required": ["labels"],
             },
         },
     },

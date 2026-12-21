@@ -9,6 +9,7 @@ const questionEl = document.getElementById("question");
 const filingsEl = document.getElementById("filings");
 const citationsEl = document.getElementById("citations");
 const traceEl = document.getElementById("trace");
+const stepsEl = document.getElementById("agent-steps");
 const evalEl = document.getElementById("eval");
 const askButton = askForm.querySelector("button");
 
@@ -18,7 +19,9 @@ async function refreshStatus() {
     fetch("/api/index").then((response) => response.json()),
   ]);
   const tickers = health.tickers.length ? health.tickers.join(", ") : "none yet";
-  const mode = health.provider.provider === "local" ? "cited retrieval" : `${health.provider.provider}/${health.provider.model}`;
+  const mode = health.provider.agent
+    ? `${health.provider.provider}/${health.provider.model}`
+    : "filing search";
   statusEl.textContent = `${health.chunks} chunks · ${index.tables || 0} tables · ${tickers} · ${mode}`;
   const latestByTicker = [];
   const seen = new Set();
@@ -53,7 +56,7 @@ async function refreshEval() {
       <div class="score"><strong>${formatRate(data.keyword_rag)}</strong>Keyword</div>
       <div class="score"><strong>${formatRate(data.finrag)}</strong>FinRAG</div>
     </div>
-    <p>FinanceBench retrieval check on ${data.n} questions${data.company ? ` for ${data.company}` : ""}. FinRAG’s job is the cited answer, not just a hit.</p>
+    <p>FinanceBench check on ${data.n} questions${data.company ? ` for ${data.company}` : ""}.</p>
   `;
 }
 
@@ -80,11 +83,12 @@ askForm.addEventListener("submit", async (event) => {
   const question = questionEl.value.trim();
   if (!question) return;
   answerEl.classList.remove("empty");
-  answerEl.textContent = "Retrieving passages, tables, and citations…";
+  answerEl.textContent = "Looking through the filings…";
   evidenceEl.innerHTML = "";
   calcEl.innerHTML = "";
   citationsEl.innerHTML = "";
   traceEl.textContent = "";
+  stepsEl.innerHTML = "";
   askButton.disabled = true;
   try {
     const response = await fetch("/api/ask", {
@@ -99,9 +103,19 @@ askForm.addEventListener("submit", async (event) => {
     }
     answerEl.innerHTML = renderAnswer(data.answer || "");
     const pipeline = data.pipeline || {};
-    traceEl.textContent = `${pipeline.ticker || "Filing"} · ${pipeline.retrieved || 0} passages · ${pipeline.tables || 0} tables · pages ${(pipeline.pages || []).join(", ") || "n/a"}`;
+    const provider = data.provider || {};
+    traceEl.textContent = `${provider.provider || "local"}/${provider.model || "extractive"} · ${pipeline.ticker || "Filing"} · ${pipeline.retrieved || 0} passages · ${pipeline.tables || 0} tables · pages ${(pipeline.pages || []).join(", ") || "n/a"}`;
+    stepsEl.innerHTML = (data.trace || [])
+      .map(
+        (item) => `
+        <li>
+          <strong>${escapeHtml(item.title || item.kind || "step")}</strong>
+          <span>${escapeHtml(item.detail || "")}</span>
+        </li>`
+      )
+      .join("");
     calcEl.innerHTML = (data.calculations || [])
-      .map((item) => `<p class="calc">Calc: ${item.detail || item.expression || item.label} = ${item.result}</p>`)
+      .map((item) => `<p class="calc">Calc: ${escapeHtml(formatCalc(item))}</p>`)
       .join("");
     citationsEl.innerHTML = (data.citations || [])
       .slice(0, 6)
@@ -132,13 +146,19 @@ function renderAnswer(text) {
   return escapeHtml(text).replace(/\[([^\]]+)\]/g, ' <span class="cite">$1</span>');
 }
 
+function formatCalc(item) {
+  const label = item.detail || item.expression || item.label || "calculation";
+  const result = typeof item.result === "object" ? JSON.stringify(item.result) : item.result;
+  return `${label} = ${result}`;
+}
+
 function formatRate(value) {
   if (value === null || value === undefined) return "n/a";
   return `${Math.round(value * 100)}%`;
 }
 
 function escapeHtml(value) {
-  return value
+  return String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");

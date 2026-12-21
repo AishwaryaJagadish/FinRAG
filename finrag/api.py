@@ -38,6 +38,7 @@ def home() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html")
 
 
+@app.get("/health")
 @app.get("/api/health")
 def health() -> dict:
     return {

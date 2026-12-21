@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: finrag
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn finrag.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: SEC_USER_AGENT
+        value: FinRAG/0.1 (personal research project; finrag.local@example.com)

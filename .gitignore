@@ -9,6 +9,8 @@ data/raw/
 data/index/
 data/cache/
 data/eval/
+!data/demo/
+!data/demo/chunks.json
 *.npy
 .pytest_cache/
 .github/*.png

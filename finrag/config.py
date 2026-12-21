@@ -13,6 +13,7 @@ RAW_DIR = DATA_DIR / "raw"
 INDEX_DIR = DATA_DIR / "index"
 CACHE_DIR = DATA_DIR / "cache"
 EVAL_DIR = DATA_DIR / "eval"
+DEMO_CHUNKS = DATA_DIR / "demo" / "chunks.json"
 WEB_DIR = ROOT / "web"
 
 for path in (DATA_DIR, RAW_DIR, INDEX_DIR, CACHE_DIR, EVAL_DIR):

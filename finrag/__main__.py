@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 
 import uvicorn
 
@@ -25,8 +26,8 @@ def main() -> None:
 
     sub.add_parser("reindex", help="Rebuild the index from downloaded filings")
     serve = sub.add_parser("serve", help="Start the web app")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
+    serve.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
 
     evaluate = sub.add_parser("eval", help="Run a FinanceBench comparison")
     evaluate.add_argument("--limit", type=int, default=8)
