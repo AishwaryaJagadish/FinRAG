@@ -1,6 +1,6 @@
 # FinRAG
 
-Cited financial question answering over SEC 10-K and 10-Q filings.
+Cited financial question answering over SEC 10-K and 10-Q filings. Built as a personal project.
 
 Ask a question like *How did Apple’s services margin change over the last three years, and what did management say drove it?* FinRAG retrieves the filing, keeps the tables intact, computes the figure, and cites the page.
 
