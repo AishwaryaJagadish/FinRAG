@@ -11,4 +11,6 @@ data/cache/
 data/eval/
 *.npy
 .pytest_cache/
+.github/*.png
+
 *.egg-info/

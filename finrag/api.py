@@ -82,7 +82,7 @@ def index_summary() -> dict:
         "chunks": len(INDEX.chunks),
         "tables": sum(1 for chunk in INDEX.chunks if chunk.get("chunk_type") == "table"),
         "tickers": INDEX.indexed_tickers(),
-        "filings": sorted(filings.values(), key=lambda item: (item["ticker"], item["report_date"] or ""), reverse=True),
+        "filings": sorted(filings.values(), key=lambda item: (item["report_date"] or "", item["ticker"]), reverse=True),
     }
 
 

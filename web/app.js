@@ -18,8 +18,17 @@ async function refreshStatus() {
     fetch("/api/index").then((response) => response.json()),
   ]);
   const tickers = health.tickers.length ? health.tickers.join(", ") : "none yet";
-  statusEl.textContent = `${health.chunks} chunks · ${index.tables || 0} tables · ${tickers} · ${health.provider.provider}/${health.provider.model}`;
-  filingsEl.innerHTML = (index.filings || [])
+  const mode = health.provider.provider === "local" ? "cited retrieval" : `${health.provider.provider}/${health.provider.model}`;
+  statusEl.textContent = `${health.chunks} chunks · ${index.tables || 0} tables · ${tickers} · ${mode}`;
+  const latestByTicker = [];
+  const seen = new Set();
+  for (const item of index.filings || []) {
+    const key = `${item.ticker}-${item.form}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    latestByTicker.push(item);
+  }
+  filingsEl.innerHTML = latestByTicker
     .slice(0, 8)
     .map(
       (item) => `
@@ -44,7 +53,7 @@ async function refreshEval() {
       <div class="score"><strong>${formatRate(data.keyword_rag)}</strong>Keyword</div>
       <div class="score"><strong>${formatRate(data.finrag)}</strong>FinRAG</div>
     </div>
-    <p>FinanceBench hit rate on ${data.n} questions${data.company ? ` for ${data.company}` : ""}.</p>
+    <p>FinanceBench retrieval check on ${data.n} questions${data.company ? ` for ${data.company}` : ""}. FinRAG’s job is the cited answer, not just a hit.</p>
   `;
 }
 
@@ -120,7 +129,7 @@ document.querySelectorAll(".sample").forEach((button) => {
 });
 
 function renderAnswer(text) {
-  return escapeHtml(text).replace(/\[([^\]]+)\]/g, '<span class="cite">$1</span>');
+  return escapeHtml(text).replace(/\[([^\]]+)\]/g, ' <span class="cite">$1</span>');
 }
 
 function formatRate(value) {

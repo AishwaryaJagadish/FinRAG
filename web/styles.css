@@ -20,6 +20,8 @@ body {
   color: var(--ink);
 }
 .topbar, .layout, .pipeline { width: min(1280px, calc(100% - 32px)); margin: 0 auto; }
+.topbar { align-items: flex-start; }
+.status { max-width: 280px; text-align: right; }
 .topbar {
   display: flex;
   justify-content: space-between;
