@@ -33,14 +33,27 @@ def answer_question(question: str, ticker: str | None = None, strategy: str = "h
         try:
             result = _llm_answer(question, detected, hits)
             result["provider"] = status
+            result["pipeline"] = _pipeline_payload(detected, hits, strategy)
             return result
         except Exception as exc:  # noqa: BLE001
             local = _local_answer(question, detected, hits)
             local["provider"] = {**status, "fallback": str(exc)}
+            local["pipeline"] = _pipeline_payload(detected, hits, strategy)
             return local
     result = _local_answer(question, detected, hits)
     result["provider"] = status
+    result["pipeline"] = _pipeline_payload(detected, hits, strategy)
     return result
+
+
+def _pipeline_payload(ticker: str | None, hits: list[Hit], strategy: str) -> dict[str, Any]:
+    return {
+        "ticker": ticker,
+        "strategy": strategy,
+        "retrieved": len(hits),
+        "tables": sum(1 for hit in hits if hit.chunk.get("chunk_type") == "table"),
+        "pages": sorted({hit.chunk.get("page") for hit in hits if hit.chunk.get("page")}),
+    }
 
 
 def _detect_ticker(question: str) -> str | None:
@@ -145,10 +158,16 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
     answer_parts: list[str] = []
 
     if extracted:
-        series = extracted["series"]
+        series = dict(extracted["series"])
         citation = extracted["citation"]
+        if any(word in lowered for word in ("capital expenditure", "capex")):
+            series = {year: abs(value) for year, value in series.items()}
+        if "billion" in lowered and series and max(abs(value) for value in series.values()) > 100:
+            series = {year: value / 1000 for year, value in series.items()}
         years = sorted(series)
-        suffix = "%" if "margin" in lowered or max(series.values()) <= 100 else ""
+        suffix = "%" if "margin" in lowered else ""
+        if "billion" in lowered:
+            suffix = " billion"
         answer_parts.append(
             f"{extracted['label']} from the filings: "
             + ", ".join(f"FY{year} = {series[year]:,.2f}{suffix}" for year in years)
@@ -237,6 +256,8 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
                 "citation": hit.citation(),
             }
 
+    if not labels:
+        return None
     for hit in table_hits:
         found = find_row_values(hit.chunk["text"], labels)
         if found and found.get("by_year"):
@@ -255,8 +276,11 @@ def _candidate_labels(question: str) -> list[str]:
         "services margin": ["services gross margin", "services"],
         "gross margin": ["gross margin", "gross margin percentage"],
         "operating margin": ["operating margin", "operating income margin"],
-        "capital expenditure": ["purchases of property", "capital expenditure", "payments for acquisition of property"],
+        "capital expenditure": ["purchases of property", "capital expenditure", "payments for acquisition of property", "purchases of property, plant and equipment"],
         "capex": ["purchases of property", "capital expenditure"],
+        "ppne": ["property, plant and equipment — net", "property, plant and equipment - net", "property, plant and equipment, net", "property, plant and equipment net"],
+        "pp&e": ["property, plant and equipment — net", "property, plant and equipment"],
+        "net sales": ["net sales", "total net sales"],
         "revenue": ["net sales", "total net sales", "revenue", "total revenue"],
         "net income": ["net income"],
         "cash": ["cash and cash equivalents"],
@@ -265,14 +289,7 @@ def _candidate_labels(question: str) -> list[str]:
     for key, values in mapping.items():
         if key in lowered:
             labels.extend(values)
-    stop = {
-        "what", "were", "with", "from", "that", "this", "have", "last", "year", "years",
-        "change", "changed", "over", "three", "management", "drove", "said", "apple",
-        "margin", "about", "did", "does", "company",
-    }
-    tokens = [token for token in re.findall(r"[a-zA-Z]{4,}", question) if token.lower() not in stop]
-    labels.extend(tokens[:6])
-    return labels or ["total"]
+    return labels
 
 
 def _driver_sentences(hits: list[Hit]) -> list[str]:

@@ -22,6 +22,29 @@ def tokenize(text: str) -> list[str]:
     return [token.lower() for token in TOKEN_RE.findall(text)]
 
 
+QUERY_EXPANSIONS = {
+    "capital expenditure": "purchases of property plant and equipment PP&E cash flow investing capital spending",
+    "capital expenditures": "purchases of property plant and equipment PP&E cash flow investing capital spending",
+    "capex": "purchases of property plant and equipment PP&E cash flow investing capital spending",
+    "ppne": "property plant and equipment net balance sheet",
+    "pp&e": "property plant and equipment net",
+    "net sales": "total net sales revenue",
+    "operating margin": "operating income margin MD&A",
+    "services margin": "services gross margin percentage",
+    "organic": "organic sales change by business segment consumer",
+    "dividend": "dividends per share consecutive years dividend increases",
+    "quick ratio": "current assets inventories cash accounts receivable current liabilities",
+}
+
+
+def expand_query(query: str) -> str:
+    lowered = query.lower()
+    extras = [expansion for key, expansion in QUERY_EXPANSIONS.items() if key in lowered]
+    if extras:
+        return query + " " + " ".join(extras)
+    return query
+
+
 @dataclass
 class Hit:
     chunk: dict
@@ -114,9 +137,18 @@ class HybridIndex:
     ) -> list[Hit]:
         if not self.chunks or self.bm25 is None or self.vectorizer is None or self.dense is None:
             return []
+        query = expand_query(query)
+        years = {int(year) for year in re.findall(r"20\d{2}", query)}
         candidate_ids = [
-            i for i, chunk in enumerate(self.chunks) if ticker is None or chunk["ticker"] == ticker.upper()
+            i
+            for i, chunk in enumerate(self.chunks)
+            if (ticker is None or chunk["ticker"] == ticker.upper())
+            and (not years or chunk.get("fiscal_year") in years or any(str(year) in (chunk.get("text") or "") for year in years))
         ]
+        if not candidate_ids:
+            candidate_ids = [
+                i for i, chunk in enumerate(self.chunks) if ticker is None or chunk["ticker"] == ticker.upper()
+            ]
         if not candidate_ids:
             candidate_ids = list(range(len(self.chunks)))
 

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from finrag.agent import answer_question
 from finrag.config import WEB_DIR
+from finrag.eval import latest_results
 from finrag.ingest import ingest_ticker, load_default_index, rebuild_index
 from finrag.llm import provider_status
 from finrag.retrieve import INDEX
@@ -62,6 +63,32 @@ def ingest(request: IngestRequest) -> dict:
 @app.post("/api/reindex")
 def reindex() -> dict:
     return rebuild_index()
+
+
+@app.get("/api/index")
+def index_summary() -> dict:
+    filings = {}
+    for chunk in INDEX.chunks:
+        key = (chunk["ticker"], chunk["form"], chunk.get("report_date") or chunk.get("filing_date"))
+        filings[key] = {
+            "ticker": chunk["ticker"],
+            "company": chunk.get("company"),
+            "form": chunk["form"],
+            "report_date": chunk.get("report_date"),
+            "fiscal_year": chunk.get("fiscal_year"),
+            "source_url": chunk.get("source_url"),
+        }
+    return {
+        "chunks": len(INDEX.chunks),
+        "tables": sum(1 for chunk in INDEX.chunks if chunk.get("chunk_type") == "table"),
+        "tickers": INDEX.indexed_tickers(),
+        "filings": sorted(filings.values(), key=lambda item: (item["ticker"], item["report_date"] or ""), reverse=True),
+    }
+
+
+@app.get("/api/eval")
+def eval_results() -> dict:
+    return latest_results() or {"n": 0, "results": []}
 
 
 @app.post("/api/ask")

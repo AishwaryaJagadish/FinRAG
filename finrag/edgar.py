@@ -169,6 +169,7 @@ class EdgarClient:
         ticker: str,
         forms: tuple[str, ...] = ("10-K", "10-Q"),
         limit_per_form: int = 4,
+        years: list[int] | None = None,
     ) -> list[FilingRef]:
         info = self.resolve_company(ticker)
         if not info:
@@ -178,10 +179,19 @@ class EdgarClient:
         rows = [dict(zip(recent, values)) for values in zip(*recent.values())]
         selected: list[FilingRef] = []
         counts = {form: 0 for form in forms}
-        for row in rows:
+        year_set = set(years or [])
+
+        def consider(row: dict) -> bool:
             form = row.get("form")
-            if form not in counts or counts[form] >= limit_per_form:
-                continue
+            if form not in counts:
+                return False
+            report_date = row.get("reportDate") or row.get("filingDate") or ""
+            year = int(report_date[:4]) if report_date[:4].isdigit() else None
+            if year_set:
+                if year not in year_set:
+                    return False
+            elif counts[form] >= limit_per_form:
+                return False
             selected.append(
                 FilingRef(
                     ticker=info["ticker"],
@@ -195,10 +205,20 @@ class EdgarClient:
                 )
             )
             counts[form] += 1
-            if all(counts[form] >= limit_per_form for form in forms):
+            return True
+
+        for row in rows:
+            consider(row)
+            if year_set and year_set.issubset({filing.fiscal_year for filing in selected if filing.fiscal_year}):
+                if all(any(f.form == form and f.fiscal_year in year_set for f in selected) for form in forms):
+                    break
+            if not year_set and all(counts[form] >= limit_per_form for form in forms):
                 break
-        if any(counts[form] < limit_per_form for form in forms):
-            selected.extend(self._overflow_filings(info, forms, counts, limit_per_form, payload))
+        missing_years = year_set - {filing.fiscal_year for filing in selected if filing.fiscal_year}
+        if (year_set and missing_years) or (not year_set and any(counts[form] < limit_per_form for form in forms)):
+            selected.extend(self._overflow_filings(info, forms, counts, limit_per_form, payload, year_set, selected))
+        if year_set:
+            selected = [filing for filing in selected if filing.fiscal_year in year_set]
         return selected
 
     def _overflow_filings(
@@ -208,16 +228,28 @@ class EdgarClient:
         counts: dict[str, int],
         limit_per_form: int,
         payload: dict[str, Any],
+        years: set[int] | None = None,
+        already: list[FilingRef] | None = None,
     ) -> list[FilingRef]:
         extra: list[FilingRef] = []
+        have_years = {filing.fiscal_year for filing in (already or []) if filing.fiscal_year}
         for file_info in payload.get("filings", {}).get("files", []):
-            if all(counts[form] >= limit_per_form for form in forms):
+            if years and years.issubset(have_years):
+                break
+            if not years and all(counts[form] >= limit_per_form for form in forms):
                 break
             overflow = self._get(f"https://data.sec.gov/submissions/{file_info['name']}").json()
             rows = [dict(zip(overflow, values)) for values in zip(*overflow.values())]
             for row in rows:
                 form = row.get("form")
-                if form not in counts or counts[form] >= limit_per_form:
+                report_date = row.get("reportDate") or row.get("filingDate") or ""
+                year = int(report_date[:4]) if report_date[:4].isdigit() else None
+                if form not in counts:
+                    continue
+                if years:
+                    if year not in years:
+                        continue
+                elif counts[form] >= limit_per_form:
                     continue
                 extra.append(
                     FilingRef(
@@ -232,6 +264,8 @@ class EdgarClient:
                     )
                 )
                 counts[form] += 1
+                if year:
+                    have_years.add(year)
         return extra
 
     def download_filing(self, filing: FilingRef) -> Path:

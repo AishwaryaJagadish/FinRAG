@@ -11,9 +11,18 @@
       <div>
         <p class="eyebrow">SEC filings · cited answers</p>
         <h1>FinRAG</h1>
+        <p class="lede">Ask a financial question. FinRAG retrieves the 10-K or 10-Q, computes the figure, and cites the page.</p>
       </div>
       <div class="status" id="status">Loading index…</div>
     </header>
+
+    <section class="pipeline" id="pipeline">
+      <div class="step"><span>1</span> EDGAR ingest</div>
+      <div class="step"><span>2</span> Table-aware chunks</div>
+      <div class="step"><span>3</span> Hybrid retrieve</div>
+      <div class="step"><span>4</span> Calculate</div>
+      <div class="step"><span>5</span> Cite pages</div>
+    </section>
 
     <main class="layout">
       <aside class="panel">
@@ -27,12 +36,17 @@
           <button type="submit">Ingest filings</button>
         </form>
         <div id="ingest-log" class="log"></div>
+        <h3>Indexed filings</h3>
+        <div id="filings" class="filings"></div>
         <h3>Try a question</h3>
         <button class="ghost sample" data-q="How did Apple's services margin change over the last three years, and what did management say drove it?">
           Apple services margin
         </button>
         <button class="ghost sample" data-q="What was Apple's total net sales in the latest 10-K?">
           Apple net sales
+        </button>
+        <button class="ghost sample" data-q="What is the FY2018 capital expenditure amount (in USD millions) for 3M?">
+          3M capital expenditure
         </button>
       </aside>
 
@@ -42,11 +56,14 @@
           <textarea id="question" rows="4" placeholder="How did Apple's services margin change over the last three years, and what did management say drove it?"></textarea>
           <button type="submit">Retrieve and answer</button>
         </form>
+        <div id="trace" class="trace"></div>
         <article id="answer" class="answer empty">Answers show the calculation and a citation for every figure.</article>
+        <div id="citations" class="citations"></div>
       </section>
 
       <aside class="panel">
         <h2>Evidence</h2>
+        <div id="eval" class="eval"></div>
         <div id="calculations"></div>
         <div id="evidence" class="evidence"></div>
       </aside>

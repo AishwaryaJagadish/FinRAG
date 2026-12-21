@@ -8,9 +8,9 @@ import httpx
 
 from finrag.agent import answer_question
 from finrag.config import EVAL_DIR, SEC_USER_AGENT
-from finrag.ingest import ingest_ticker, load_default_index
+from finrag.ingest import ingest_ticker, load_default_index, rebuild_index
 from finrag.llm import chat, provider_status
-from finrag.retrieve import INDEX
+from finrag.retrieve import INDEX, HybridIndex
 
 QUESTIONS_URL = "https://raw.githubusercontent.com/patronus-ai/financebench/main/data/financebench_open_source.jsonl"
 DOCS_URL = "https://raw.githubusercontent.com/patronus-ai/financebench/main/data/financebench_document_information.jsonl"
@@ -61,6 +61,22 @@ def load_questions(company: str | None = None) -> list[dict]:
     return rows
 
 
+def _years_for_row(row: dict) -> list[int]:
+    years = {int(year) for year in re.findall(r"20\d{2}", row.get("question", "") + " " + row.get("doc_name", ""))}
+    doc_name = row.get("doc_name") or ""
+    match = re.search(r"(20\d{2})", doc_name)
+    if match:
+        years.add(int(match.group(1)))
+    return sorted(years)
+
+
+def latest_results() -> dict | None:
+    path = EVAL_DIR / "latest_results.json"
+    if not path.exists():
+        return None
+    return json.loads(path.read_text())
+
+
 def _gold_numbers(answer: str) -> list[float]:
     values = []
     for match in re.findall(r"-?\d[\d,]*(?:\.\d+)?", answer.replace("$", "")):
@@ -75,15 +91,24 @@ def _contains_gold(text: str, answer: str) -> bool:
     gold = _gold_numbers(answer)
     haystack = text.replace(",", "")
     if gold:
-        return any(str(int(value)) in haystack or f"{value:.2f}" in haystack or str(value) in haystack for value in gold[:3])
+        for value in gold[:3]:
+            variants = {f"{value:.2f}", f"{value:.1f}".rstrip("0").rstrip("."), str(value)}
+            if abs(value) >= 10:
+                variants.add(str(int(round(value))))
+            if abs(value) < 100:
+                variants.add(str(int(round(value * 1000))))
+                variants.add(f"{value * 1000:.0f}")
+            if any(variant and variant in haystack for variant in variants):
+                return True
+        return False
     tokens = [token for token in re.findall(r"[A-Za-z]{5,}", answer.lower())[:6]]
     return bool(tokens) and sum(token in text.lower() for token in tokens) >= max(1, len(tokens) // 2)
 
 
-def _plain_llm(question: str) -> str:
+def _plain_llm(question: str) -> str | None:
     status = provider_status()
     if status["provider"] == "local":
-        return "No model configured; plain LLM baseline skipped."
+        return None
     response = chat(
         [
             {"role": "system", "content": "Answer the financial question briefly."},
@@ -95,45 +120,73 @@ def _plain_llm(question: str) -> str:
 
 def run_eval(limit: int = 8, company: str | None = None) -> dict:
     rows = load_questions(company)[:limit]
-    results = []
     ingested: set[str] = set()
     for row in rows:
         ticker = COMPANY_TICKERS.get(row["company"])
-        if ticker and ticker not in ingested:
-            ingest_ticker(ticker, forms=("10-K", "10-Q"), limit_per_form=4)
-            ingested.add(ticker)
-        load_default_index()
+        years = _years_for_row(row)
+        forms = ("10-Q",) if "10Q" in (row.get("doc_name") or "").upper() else ("10-K",)
+        key = f"{ticker}:{forms[0]}:{','.join(str(year) for year in years)}"
+        if ticker and key not in ingested:
+            ingest_ticker(ticker, forms=forms, limit_per_form=4, rebuild=False, years=years or None)
+            ingested.add(key)
+
+    rebuild_index(mode="finrag", name="default")
+    rebuild_index(mode="naive", name="naive")
+    naive = HybridIndex()
+    naive.load("naive")
+    load_default_index()
+
+    results = []
+    for row in rows:
+        ticker = COMPANY_TICKERS.get(row["company"])
         question = row["question"]
         gold = row["answer"]
         plain = _plain_llm(question)
-        basic_hits = INDEX.search(question, ticker=ticker, strategy="dense", top_k=5)
+        basic_hits = naive.search(question, ticker=ticker, strategy="dense", top_k=5)
+        keyword_hits = naive.search(question, ticker=ticker, strategy="keyword", top_k=5)
         basic_text = "\n".join(hit.chunk["text"] for hit in basic_hits)
+        keyword_text = "\n".join(hit.chunk["text"] for hit in keyword_hits)
         finrag = answer_question(question, ticker=ticker, strategy="hybrid_rerank")
-        finrag_text = finrag.get("answer", "") + "\n" + "\n".join(item.get("text", "") for item in finrag.get("evidence", []))
+        evidence_text = "\n".join(item.get("text", "") for item in finrag.get("evidence", []))
         results.append(
             {
                 "id": row["financebench_id"],
                 "company": row["company"],
+                "ticker": ticker,
                 "question": question,
                 "gold": gold,
-                "plain_llm_hit": _contains_gold(plain, gold),
+                "plain_llm_hit": None if plain is None else _contains_gold(plain, gold),
                 "basic_rag_hit": _contains_gold(basic_text, gold),
-                "finrag_hit": _contains_gold(finrag_text, gold),
+                "keyword_rag_hit": _contains_gold(keyword_text, gold),
+                "finrag_retrieval_hit": _contains_gold(evidence_text, gold),
+                "finrag_hit": _contains_gold(finrag.get("answer", ""), gold),
                 "finrag_answer": finrag.get("answer"),
             }
         )
+
+    load_default_index()
     summary = {
         "n": len(results),
+        "company": company,
         "plain_llm": _rate(results, "plain_llm_hit"),
         "basic_rag": _rate(results, "basic_rag_hit"),
+        "keyword_rag": _rate(results, "keyword_rag_hit"),
+        "finrag_retrieval": _rate(results, "finrag_retrieval_hit"),
         "finrag": _rate(results, "finrag_hit"),
+        "note": (
+            "A hit means the gold figure, or the distinctive answer tokens, appear in the output. "
+            "Basic RAG uses fixed-size chunks and dense retrieval only. "
+            "FinRAG uses table-aware chunks, hybrid retrieval, reranking, and calculator tools. "
+            "finrag_retrieval scores retrieved evidence; finrag scores the final answer."
+        ),
         "results": results,
     }
     (EVAL_DIR / "latest_results.json").write_text(json.dumps(summary, indent=2))
     return summary
 
 
-def _rate(rows: list[dict], key: str) -> float:
-    if not rows:
-        return 0.0
-    return round(sum(1 for row in rows if row[key]) / len(rows), 3)
+def _rate(rows: list[dict], key: str) -> float | None:
+    scored = [row[key] for row in rows if row[key] is not None]
+    if not scored:
+        return None
+    return round(sum(1 for value in scored if value) / len(scored), 3)

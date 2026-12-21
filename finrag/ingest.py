@@ -14,10 +14,11 @@ def ingest_ticker(
     forms: tuple[str, ...] = ("10-K", "10-Q"),
     limit_per_form: int = 3,
     rebuild: bool = True,
+    years: list[int] | None = None,
 ) -> dict:
     client = EdgarClient()
     try:
-        filings = client.list_filings(ticker, forms=forms, limit_per_form=limit_per_form)
+        filings = client.list_filings(ticker, forms=forms, limit_per_form=limit_per_form, years=years)
         downloaded = []
         for filing in filings:
             path = client.download_filing(filing)

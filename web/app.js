@@ -6,12 +6,46 @@ const answerEl = document.getElementById("answer");
 const evidenceEl = document.getElementById("evidence");
 const calcEl = document.getElementById("calculations");
 const questionEl = document.getElementById("question");
+const filingsEl = document.getElementById("filings");
+const citationsEl = document.getElementById("citations");
+const traceEl = document.getElementById("trace");
+const evalEl = document.getElementById("eval");
+const askButton = askForm.querySelector("button");
 
 async function refreshStatus() {
-  const response = await fetch("/api/health");
+  const [health, index] = await Promise.all([
+    fetch("/api/health").then((response) => response.json()),
+    fetch("/api/index").then((response) => response.json()),
+  ]);
+  const tickers = health.tickers.length ? health.tickers.join(", ") : "none yet";
+  statusEl.textContent = `${health.chunks} chunks · ${index.tables || 0} tables · ${tickers} · ${health.provider.provider}/${health.provider.model}`;
+  filingsEl.innerHTML = (index.filings || [])
+    .slice(0, 8)
+    .map(
+      (item) => `
+      <div class="filing">
+        <strong>${item.ticker} ${item.form}</strong>
+        <div class="muted">FY${item.fiscal_year || ""} · ${item.report_date || ""}</div>
+      </div>`
+    )
+    .join("") || `<p class="muted">No filings indexed yet.</p>`;
+}
+
+async function refreshEval() {
+  const response = await fetch("/api/eval");
   const data = await response.json();
-  const tickers = data.tickers.length ? data.tickers.join(", ") : "none yet";
-  statusEl.textContent = `${data.chunks} chunks · ${tickers} · ${data.provider.provider}/${data.provider.model}`;
+  if (!data.n) {
+    evalEl.innerHTML = "";
+    return;
+  }
+  evalEl.innerHTML = `
+    <div class="scoreboard">
+      <div class="score"><strong>${formatRate(data.basic_rag)}</strong>Basic RAG</div>
+      <div class="score"><strong>${formatRate(data.keyword_rag)}</strong>Keyword</div>
+      <div class="score"><strong>${formatRate(data.finrag)}</strong>FinRAG</div>
+    </div>
+    <p>FinanceBench hit rate on ${data.n} questions${data.company ? ` for ${data.company}` : ""}.</p>
+  `;
 }
 
 ingestForm.addEventListener("submit", async (event) => {
@@ -40,30 +74,43 @@ askForm.addEventListener("submit", async (event) => {
   answerEl.textContent = "Retrieving passages, tables, and citations…";
   evidenceEl.innerHTML = "";
   calcEl.innerHTML = "";
-  const response = await fetch("/api/ask", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
-  });
-  const data = await response.json();
-  if (!response.ok) {
-    answerEl.textContent = data.detail || "Question failed";
-    return;
+  citationsEl.innerHTML = "";
+  traceEl.textContent = "";
+  askButton.disabled = true;
+  try {
+    const response = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      answerEl.textContent = data.detail || "Question failed";
+      return;
+    }
+    answerEl.innerHTML = renderAnswer(data.answer || "");
+    const pipeline = data.pipeline || {};
+    traceEl.textContent = `${pipeline.ticker || "Filing"} · ${pipeline.retrieved || 0} passages · ${pipeline.tables || 0} tables · pages ${(pipeline.pages || []).join(", ") || "n/a"}`;
+    calcEl.innerHTML = (data.calculations || [])
+      .map((item) => `<p class="calc">Calc: ${item.detail || item.expression || item.label} = ${item.result}</p>`)
+      .join("");
+    citationsEl.innerHTML = (data.citations || [])
+      .slice(0, 6)
+      .map((item) => `<div class="chip">${escapeHtml(item.label)}</div>`)
+      .join("");
+    evidenceEl.innerHTML = (data.evidence || [])
+      .map(
+        (item) => `
+        <div class="card">
+          <div class="chip">${escapeHtml(item.label)}</div>
+          <div class="muted">${item.chunk_type || "text"} · <a href="${item.source_url}" target="_blank" rel="noreferrer">EDGAR</a></div>
+          <pre>${escapeHtml(item.text || "")}</pre>
+        </div>`
+      )
+      .join("");
+  } finally {
+    askButton.disabled = false;
   }
-  answerEl.textContent = data.answer;
-  calcEl.innerHTML = (data.calculations || [])
-    .map((item) => `<p class="calc">Calc: ${item.detail || item.expression || item.label} = ${item.result}</p>`)
-    .join("");
-  evidenceEl.innerHTML = (data.evidence || [])
-    .map(
-      (item) => `
-      <div class="card">
-        <div class="chip">${item.label}</div>
-        <div class="muted">${item.chunk_type || "text"} · <a href="${item.source_url}" target="_blank" rel="noreferrer">EDGAR</a></div>
-        <pre>${escapeHtml(item.text || "")}</pre>
-      </div>`
-    )
-    .join("");
 });
 
 document.querySelectorAll(".sample").forEach((button) => {
@@ -71,6 +118,15 @@ document.querySelectorAll(".sample").forEach((button) => {
     questionEl.value = button.dataset.q;
   });
 });
+
+function renderAnswer(text) {
+  return escapeHtml(text).replace(/\[([^\]]+)\]/g, '<span class="cite">$1</span>');
+}
+
+function formatRate(value) {
+  if (value === null || value === undefined) return "n/a";
+  return `${Math.round(value * 100)}%`;
+}
 
 function escapeHtml(value) {
   return value
@@ -80,3 +136,4 @@ function escapeHtml(value) {
 }
 
 refreshStatus();
+refreshEval();

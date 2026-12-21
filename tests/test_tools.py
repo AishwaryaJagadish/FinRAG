@@ -27,3 +27,12 @@ def test_find_row_values():
 """
     found = find_row_values(sparse, ["services"])
     assert found["by_year"]["2024"] == 73.9
+
+    ppe = """
+|  | 2018 | 2017 |
+| --- | --- | --- |
+| Property, plant and equipment | 24,873 | 24,914 |
+| Property, plant and equipment — net | 8,738 | 8,866 |
+"""
+    found = find_row_values(ppe, ["property, plant and equipment — net", "property, plant and equipment net"])
+    assert found["by_year"]["2018"] == 8738

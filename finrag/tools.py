@@ -134,11 +134,10 @@ def find_row_values(table_text: str, labels: list[str]) -> dict[str, Any] | None
             "values": numbers,
             "by_year": mapping,
             "row": row,
+            "score": sum(1 for label in lowered_labels if label in label_l) + (2 if "net" in label_l else 0),
         }
-        if best is None or (mapping and not best.get("by_year")):
+        if best is None or candidate["score"] > best.get("score", 0):
             best = candidate
-        if mapping and any(label == label_l or label_l.startswith(label) for label in lowered_labels):
-            return candidate
     return best
 
 
