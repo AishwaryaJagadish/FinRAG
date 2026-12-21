@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+import json
+import pickle
+import re
+from dataclasses import dataclass
+
+import numpy as np
+from rank_bm25 import BM25Okapi
+from sklearn.decomposition import TruncatedSVD
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.preprocessing import normalize
+
+from finrag.config import INDEX_DIR, TOP_K_RERANK, TOP_K_RETRIEVE
+from finrag.parse import Chunk
+
+TOKEN_RE = re.compile(r"[A-Za-z0-9$%.\-]+")
+NUMBER_RE = re.compile(r"\d")
+
+
+def tokenize(text: str) -> list[str]:
+    return [token.lower() for token in TOKEN_RE.findall(text)]
+
+
+@dataclass
+class Hit:
+    chunk: dict
+    score: float
+    keyword_rank: int | None = None
+    dense_rank: int | None = None
+    rerank_score: float | None = None
+
+    def citation(self) -> str:
+        page = f"p.{self.chunk['page']}" if self.chunk.get("page") else "page n/a"
+        year = self.chunk.get("fiscal_year") or (self.chunk.get("report_date") or "")[:4]
+        return (
+            f"{self.chunk['ticker']} {self.chunk['form']} FY{year} "
+            f"{self.chunk.get('section') or 'Filing'} {page}"
+        )
+
+
+class HybridIndex:
+    def __init__(self) -> None:
+        self.chunks: list[dict] = []
+        self.bm25: BM25Okapi | None = None
+        self.vectorizer: TfidfVectorizer | None = None
+        self.svd: TruncatedSVD | None = None
+        self.dense: np.ndarray | None = None
+        self.mode = "finrag"
+
+    def build(self, chunks: list[Chunk] | list[dict], mode: str = "finrag") -> None:
+        self.mode = mode
+        self.chunks = [chunk.to_dict() if isinstance(chunk, Chunk) else chunk for chunk in chunks]
+        corpus = [self._search_text(chunk) for chunk in self.chunks]
+        tokenized = [tokenize(text) or ["empty"] for text in corpus]
+        self.bm25 = BM25Okapi(tokenized)
+        self.vectorizer = TfidfVectorizer(
+            lowercase=True,
+            ngram_range=(1, 2),
+            min_df=1,
+            max_features=50000,
+        )
+        tfidf = self.vectorizer.fit_transform(corpus)
+        n_components = min(128, max(2, tfidf.shape[0] - 1), tfidf.shape[1] - 1)
+        if n_components >= 2:
+            self.svd = TruncatedSVD(n_components=n_components, random_state=13)
+            dense = self.svd.fit_transform(tfidf)
+            self.dense = normalize(dense)
+        else:
+            self.svd = None
+            self.dense = normalize(tfidf.toarray())
+
+    def save(self, name: str = "default") -> None:
+        path = INDEX_DIR / name
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "chunks.json").write_text(json.dumps(self.chunks))
+        with (path / "index.pkl").open("wb") as handle:
+            pickle.dump(
+                {
+                    "bm25": self.bm25,
+                    "vectorizer": self.vectorizer,
+                    "svd": self.svd,
+                    "dense": self.dense,
+                    "mode": self.mode,
+                },
+                handle,
+            )
+
+    def load(self, name: str = "default") -> bool:
+        path = INDEX_DIR / name
+        chunks_path = path / "chunks.json"
+        index_path = path / "index.pkl"
+        if not chunks_path.exists() or not index_path.exists():
+            return False
+        self.chunks = json.loads(chunks_path.read_text())
+        with index_path.open("rb") as handle:
+            payload = pickle.load(handle)
+        self.bm25 = payload["bm25"]
+        self.vectorizer = payload["vectorizer"]
+        self.svd = payload["svd"]
+        self.dense = payload["dense"]
+        self.mode = payload.get("mode", "finrag")
+        return True
+
+    def indexed_tickers(self) -> list[str]:
+        return sorted({chunk["ticker"] for chunk in self.chunks})
+
+    def search(
+        self,
+        query: str,
+        ticker: str | None = None,
+        strategy: str = "hybrid_rerank",
+        top_k: int = TOP_K_RERANK,
+    ) -> list[Hit]:
+        if not self.chunks or self.bm25 is None or self.vectorizer is None or self.dense is None:
+            return []
+        candidate_ids = [
+            i for i, chunk in enumerate(self.chunks) if ticker is None or chunk["ticker"] == ticker.upper()
+        ]
+        if not candidate_ids:
+            candidate_ids = list(range(len(self.chunks)))
+
+        keyword_scores = self.bm25.get_scores(tokenize(query) or ["empty"])
+        dense_scores = self._dense_scores(query)
+
+        keyword_ranked = sorted(candidate_ids, key=lambda i: keyword_scores[i], reverse=True)[:TOP_K_RETRIEVE]
+        dense_ranked = sorted(candidate_ids, key=lambda i: dense_scores[i], reverse=True)[:TOP_K_RETRIEVE]
+
+        if strategy == "keyword":
+            fused = keyword_ranked[:top_k]
+            hits = [
+                Hit(chunk=self.chunks[i], score=float(keyword_scores[i]), keyword_rank=rank + 1)
+                for rank, i in enumerate(fused)
+            ]
+            return hits
+        if strategy == "dense":
+            fused = dense_ranked[:top_k]
+            return [
+                Hit(chunk=self.chunks[i], score=float(dense_scores[i]), dense_rank=rank + 1)
+                for rank, i in enumerate(fused)
+            ]
+
+        rrf: dict[int, float] = {}
+        keyword_rank = {idx: rank + 1 for rank, idx in enumerate(keyword_ranked)}
+        dense_rank = {idx: rank + 1 for rank, idx in enumerate(dense_ranked)}
+        for idx in set(keyword_ranked) | set(dense_ranked):
+            score = 0.0
+            if idx in keyword_rank:
+                score += 1.0 / (60 + keyword_rank[idx])
+            if idx in dense_rank:
+                score += 1.0 / (60 + dense_rank[idx])
+            rrf[idx] = score
+        fused_ids = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K_RETRIEVE]
+        hits = [
+            Hit(
+                chunk=self.chunks[i],
+                score=rrf[i],
+                keyword_rank=keyword_rank.get(i),
+                dense_rank=dense_rank.get(i),
+            )
+            for i in fused_ids
+        ]
+        if strategy == "hybrid":
+            return hits[:top_k]
+        reranked = self.rerank(query, hits)
+        return self._ensure_text_mix(query, reranked, top_k)
+
+    def rerank(self, query: str, hits: list[Hit]) -> list[Hit]:
+        query_tokens = set(tokenize(query))
+        wants_numbers = bool(NUMBER_RE.search(query)) or any(
+            word in query.lower()
+            for word in ("margin", "revenue", "income", "capex", "sales", "eps", "cash", "how much")
+        )
+        wants_drivers = any(
+            word in query.lower()
+            for word in ("drove", "driven", "why", "because", "management", "outlook", "said")
+        )
+        reranked: list[Hit] = []
+        for hit in hits:
+            text = self._search_text(hit.chunk)
+            tokens = set(tokenize(text))
+            overlap = len(query_tokens & tokens) / max(1, len(query_tokens))
+            score = hit.score + 0.35 * overlap
+            if wants_numbers and hit.chunk.get("chunk_type") == "table":
+                score += 0.18
+            if wants_drivers and "discussion" in (hit.chunk.get("section") or "").lower():
+                score += 0.12
+            if wants_drivers and hit.chunk.get("chunk_type") == "text":
+                score += 0.12
+            if hit.chunk.get("form") == "10-K":
+                score += 0.04
+            if "percentage" in text.lower() and "margin" in query.lower():
+                score += 0.1
+            years = re.findall(r"20\d{2}", query)
+            if years and any(year in text for year in years):
+                score += 0.08
+            hit.rerank_score = score
+            reranked.append(hit)
+        reranked.sort(key=lambda item: item.rerank_score or 0.0, reverse=True)
+        return reranked
+
+    def _ensure_text_mix(self, query: str, hits: list[Hit], top_k: int) -> list[Hit]:
+        selected = hits[:top_k]
+        wants_drivers = any(
+            word in query.lower()
+            for word in ("drove", "driven", "why", "because", "management", "outlook", "said")
+        )
+        if not wants_drivers:
+            return selected
+        text_hits = [hit for hit in hits if hit.chunk.get("chunk_type") == "text"]
+        if sum(1 for hit in selected if hit.chunk.get("chunk_type") == "text") >= 2:
+            return selected
+        extras = [hit for hit in text_hits if hit not in selected][:2]
+        mixed = selected[: max(0, top_k - len(extras))] + extras
+        return mixed[:top_k]
+
+    def _dense_scores(self, query: str) -> np.ndarray:
+        assert self.vectorizer is not None and self.dense is not None
+        query_tfidf = self.vectorizer.transform([query])
+        if self.svd is not None:
+            query_vec = normalize(self.svd.transform(query_tfidf))
+        else:
+            query_vec = normalize(query_tfidf.toarray())
+        return (self.dense @ query_vec[0]).astype(float)
+
+    @staticmethod
+    def _search_text(chunk: dict) -> str:
+        return " ".join(
+            [
+                chunk.get("ticker") or "",
+                chunk.get("company") or "",
+                chunk.get("form") or "",
+                str(chunk.get("fiscal_year") or ""),
+                chunk.get("section") or "",
+                chunk.get("chunk_type") or "",
+                chunk.get("text") or "",
+            ]
+        )
+
+
+INDEX = HybridIndex()

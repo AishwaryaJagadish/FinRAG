@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FinRAG</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">SEC filings · cited answers</p>
+        <h1>FinRAG</h1>
+      </div>
+      <div class="status" id="status">Loading index…</div>
+    </header>
+
+    <main class="layout">
+      <aside class="panel">
+        <h2>Index a company</h2>
+        <p class="muted">Pull recent 10-K and 10-Q filings from EDGAR, keep tables intact, and build the hybrid index.</p>
+        <form id="ingest-form">
+          <label>
+            Ticker
+            <input id="ticker" name="ticker" value="AAPL" maxlength="8" />
+          </label>
+          <button type="submit">Ingest filings</button>
+        </form>
+        <div id="ingest-log" class="log"></div>
+        <h3>Try a question</h3>
+        <button class="ghost sample" data-q="How did Apple's services margin change over the last three years, and what did management say drove it?">
+          Apple services margin
+        </button>
+        <button class="ghost sample" data-q="What was Apple's total net sales in the latest 10-K?">
+          Apple net sales
+        </button>
+      </aside>
+
+      <section class="panel chat">
+        <h2>Ask the filings</h2>
+        <form id="ask-form">
+          <textarea id="question" rows="4" placeholder="How did Apple's services margin change over the last three years, and what did management say drove it?"></textarea>
+          <button type="submit">Retrieve and answer</button>
+        </form>
+        <article id="answer" class="answer empty">Answers show the calculation and a citation for every figure.</article>
+      </section>
+
+      <aside class="panel">
+        <h2>Evidence</h2>
+        <div id="calculations"></div>
+        <div id="evidence" class="evidence"></div>
+      </aside>
+    </main>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
