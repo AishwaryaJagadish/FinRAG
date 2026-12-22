@@ -26,6 +26,22 @@ META = {
 }
 
 
+def test_parser_skips_tags_with_missing_attributes():
+    html = """
+    <html><body>
+    <div style="display:none">secret</div>
+    <p>Revenue was 100.</p>
+    <table>
+    <tr><th></th><th>2025</th></tr>
+    <tr><td>Revenue</td><td>100</td></tr>
+    </table>
+    </body></html>
+    """
+    chunks = chunk_filing(html, META)
+    assert chunks
+    assert all("secret" not in chunk.text for chunk in chunks)
+
+
 def test_table_chunk_keeps_footnote_and_page():
     chunks = chunk_filing(HTML, META)
     tables = [chunk for chunk in chunks if chunk.chunk_type == "table"]

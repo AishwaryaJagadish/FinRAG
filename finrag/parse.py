@@ -84,8 +84,8 @@ def _visible_text(node: Tag | NavigableString) -> str:
         return ""
     if node.name in {"script", "style", "noscript"}:
         return ""
-    style = (node.get("style") or "").lower()
-    if "display:none" in style.replace(" ", "") or node.get("hidden") is not None:
+    style = _style_text(node).lower()
+    if "display:none" in style.replace(" ", "") or _has_hidden(node):
         return ""
     parts = [_visible_text(child) for child in node.children]
     if node.name in {"br", "p", "div", "tr", "h1", "h2", "h3", "h4", "li"}:
@@ -164,12 +164,24 @@ def _maybe_section(text: str, current: str) -> str:
     return f"Item {item}"
 
 
+def _style_text(node: Tag) -> str:
+    attrs = getattr(node, "attrs", None) or {}
+    return str(attrs.get("style") or "")
+
+
+def _has_hidden(node: Tag) -> bool:
+    attrs = getattr(node, "attrs", None) or {}
+    return "hidden" in attrs
+
+
 def html_to_blocks(html: str) -> list[Block]:
     soup = BeautifulSoup(html, "lxml")
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
     for tag in soup.find_all(style=True):
-        style = tag.get("style", "").lower().replace(" ", "")
+        if not isinstance(tag, Tag) or tag.attrs is None:
+            continue
+        style = _style_text(tag).lower().replace(" ", "")
         if "display:none" in style:
             tag.decompose()
 

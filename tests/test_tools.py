@@ -39,3 +39,15 @@ def test_find_row_values():
 """
     found = find_row_values(ppe, ["property, plant and equipment — net", "property, plant and equipment net"])
     assert found["by_year"]["2018"] == 8738
+
+    microsoft = """
+| (In millions, except percentages and per share amounts) | 2026 | 2025 | Percentage Change |
+| --- | --- | --- | --- |
+| Revenue | 331,839 | 281,724 | 18% |
+| Net income | 133,749 | 101,832 | 31% |
+| As a percent of revenue | 11% | 12% | (1)ppt |
+"""
+    found = find_row_values(microsoft, ["revenue"])
+    assert found["label"] == "Revenue"
+    assert found["by_year"]["2026"] == 331839
+    assert found["by_year"]["2025"] == 281724

@@ -510,7 +510,8 @@ def _run_tool(name: str, arguments: dict[str, Any], ticker: str | None, hits: li
 
 def _read_table(labels: list[str], hits: list[Hit], prefer_percent: bool = False) -> dict[str, Any] | None:
     table_hits = [hit for hit in hits if hit.chunk.get("chunk_type") == "table"] or hits
-    fallback = None
+    best = None
+    best_score = -1
     for hit in table_hits:
         text = hit.chunk["text"]
         found = find_row_values(text, labels)
@@ -523,22 +524,26 @@ def _read_table(labels: list[str], hits: list[Hit], prefer_percent: bool = False
         }
         values = list(payload["by_year"].values())
         looks_percent = ("%" in text or "percentage" in text.lower()) and values and max(abs(v) for v in values) <= 100
+        if prefer_percent and not looks_percent:
+            continue
+        score = _row_choice_score(found["label"], text, hit, labels)
         if prefer_percent and looks_percent:
-            return payload
-        if fallback is None:
-            fallback = payload
-    return fallback
+            score += 5
+        if score > best_score:
+            best = payload
+            best_score = score
+    return best
 
 
 def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[str, Any]:
     calculations: list[dict[str, Any]] = []
     lowered = question.lower()
-    extracted = _extract_metric_series(question, hits)
-    if extracted is None and ticker:
-        extra = INDEX.search(question + " gross margin percentage", ticker=ticker, strategy="hybrid_rerank", top_k=8)
-        extracted = _extract_metric_series(question, extra)
-        if extra:
+    if ticker:
+        labels = " ".join(_candidate_labels(question)[:3])
+        if labels:
+            extra = INDEX.search(f"{question} {labels}", ticker=ticker, strategy="hybrid_rerank", top_k=8)
             hits = _merge_hits(hits, extra)
+    extracted = _extract_metric_series(question, hits)
     narrative = _driver_sentences(hits)
     answer_parts: list[str] = []
 
@@ -567,10 +572,13 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
                 point_change = calculate(f"{series[new_year]} - {series[old_year]}")
                 calculations.append({**point_change, "detail": f"{series[new_year]} - {series[old_year]}"})
                 direction = "rose" if point_change["result"] >= 0 else "fell"
-                unit = " percentage points" if "margin" in lowered or max(series.values()) <= 100 else ""
+                if "margin" in lowered or max(series.values()) <= 100:
+                    change_text = f"{abs(point_change['result']):.2f} percentage points"
+                else:
+                    change_text = _format_metric(abs(point_change["result"]), lowered)
                 answer_parts.append(
                     f"From FY{old_year} to FY{new_year}, it {direction} by "
-                    f"{abs(point_change['result']):.2f}{unit} "
+                    f"{change_text} "
                     f"({series[new_year]} - {series[old_year]}) [{citation}]."
                 )
                 if "margin" not in lowered:
@@ -634,6 +642,8 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
         else:
             preferred_labels = ["gross margin percentage", "total gross margin percentage", "products"]
 
+    best = None
+    best_score = -1
     for hit in table_hits:
         text = hit.chunk["text"]
         if wants_margin and "percentage" not in text.lower() and "%" not in text:
@@ -643,23 +653,50 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
             series = {year: value for year, value in found["by_year"].items() if value is not None}
             if wants_margin and series and max(abs(v) for v in series.values()) > 100:
                 continue
-            return {
-                "label": found["label"] + (" margin" if wants_margin and "margin" not in found["label"].lower() else ""),
-                "series": series,
-                "citation": hit.citation(),
-            }
+            score = _row_choice_score(found["label"], text, hit, preferred_labels)
+            if score > best_score:
+                best = {
+                    "label": found["label"] + (" margin" if wants_margin and "margin" not in found["label"].lower() else ""),
+                    "series": series,
+                    "citation": hit.citation(),
+                }
+                best_score = score
+    if best:
+        return best
 
     if not labels:
         return None
     for hit in table_hits:
         found = find_row_values(hit.chunk["text"], labels)
         if found and found.get("by_year"):
-            return {
-                "label": found["label"],
-                "series": {year: value for year, value in found["by_year"].items() if value is not None},
-                "citation": hit.citation(),
-            }
-    return None
+            score = _row_choice_score(found["label"], hit.chunk["text"], hit, labels)
+            if score > best_score:
+                best = {
+                    "label": found["label"],
+                    "series": {year: value for year, value in found["by_year"].items() if value is not None},
+                    "citation": hit.citation(),
+                }
+                best_score = score
+    return best
+
+
+def _row_choice_score(label: str, text: str, hit: Hit, labels: list[str]) -> int:
+    label_l = label.lower().strip(" :")
+    text_l = text.lower()
+    score = 0
+    if hit.chunk.get("form") == "10-K":
+        score += 3
+    if any(label_l == item.lower() for item in labels):
+        score += 6
+    if label_l.startswith("total "):
+        score += 8
+    if "total revenue" in text_l or "total net sales" in text_l:
+        score += 6
+    if "net change" in label_l:
+        score -= 8
+    if "segment" in text_l and "total revenue" not in text_l:
+        score -= 3
+    return score
 
 
 def _candidate_labels(question: str) -> list[str]:
@@ -673,11 +710,14 @@ def _candidate_labels(question: str) -> list[str]:
         "capex": ["purchases of property", "capital expenditure"],
         "ppne": ["property, plant and equipment — net", "property, plant and equipment - net", "property, plant and equipment, net", "property, plant and equipment net"],
         "pp&e": ["property, plant and equipment — net", "property, plant and equipment"],
-        "net sales": ["net sales", "total net sales"],
-        "revenue": ["net sales", "total net sales", "revenue", "total revenue"],
+        "net sales": ["total net sales", "net sales"],
+        "revenue": ["total revenue", "revenue", "total net sales", "net sales"],
         "net income": ["net income"],
         "cash": ["cash and cash equivalents"],
+        "research and development": ["research and development"],
         "r&d": ["research and development"],
+        "operating income": ["operating income"],
+        "net income": ["net income"],
     }
     for key, values in mapping.items():
         if key in lowered:

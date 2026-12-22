@@ -118,8 +118,8 @@ def find_row_values(table_text: str, labels: list[str]) -> dict[str, Any] | None
     if not rows:
         return None
     years: list[str] = []
-    for row in rows[:3]:
-        found_years = [cell for cell in row if re.fullmatch(r"20\d{2}", cell)]
+    for row in rows[:8]:
+        found_years = [cell.strip() for cell in row if re.fullmatch(r"20\d{2}", cell.strip())]
         if len(found_years) >= 2:
             years = found_years
             break
@@ -134,20 +134,38 @@ def find_row_values(table_text: str, labels: list[str]) -> dict[str, Any] | None
             continue
         if not any(label in label_l for label in lowered_labels):
             continue
+        if ("percent of" in label_l or label_l.endswith(" growth") or label_l.startswith("net change")) and not any(label == label_l for label in lowered_labels):
+            continue
         numeric_cells = [
             cell for cell in row
             if parse_number(cell) is not None and not re.fullmatch(r"20\d{2}", cell.strip())
         ]
         numbers = [parse_number(cell) for cell in numeric_cells]
+        if not numbers:
+            continue
         mapping = {}
-        if years and len(years) == len(numeric_cells):
-            mapping = {year: parse_number(cell) for year, cell in zip(years, numeric_cells)}
+        if years:
+            usable = numbers[: len(years)] if len(numbers) >= len(years) else numbers
+            if len(usable) == len(years):
+                mapping = {year: value for year, value in zip(years, usable)}
+        score = 0
+        for label in lowered_labels:
+            if label_l == label:
+                score += 8
+            elif label_l.startswith(label) or label_l.endswith(label):
+                score += 4
+            elif label in label_l:
+                score += 1
+        if label_l.startswith("total "):
+            score += 3
+        if "net" in label_l:
+            score += 2
         candidate = {
             "label": row_label,
             "values": numbers,
             "by_year": mapping,
             "row": row,
-            "score": sum(1 for label in lowered_labels if label in label_l) + (2 if "net" in label_l else 0),
+            "score": score,
         }
         if best is None or candidate["score"] > best.get("score", 0):
             best = candidate
