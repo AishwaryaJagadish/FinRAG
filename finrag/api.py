@@ -58,7 +58,7 @@ def ingest(request: IngestRequest) -> dict:
     if os.getenv("RENDER") and ticker not in INDEX.indexed_tickers():
         raise HTTPException(
             status_code=400,
-            detail="This public demo already has Apple and 3M loaded. Adding another company needs more memory than the free host has.",
+            detail="This public demo already has Apple, 3M, and Microsoft loaded. Adding another company needs more memory than the free host has.",
         )
     try:
         return ingest_ticker(

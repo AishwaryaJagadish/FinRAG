@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import json
 import pickle
 import re
@@ -82,6 +83,7 @@ class HybridIndex:
         corpus = [self._search_text(chunk) for chunk in self.chunks]
         tokenized = [tokenize(text) or ["empty"] for text in corpus]
         self.bm25 = BM25Okapi(tokenized)
+        del tokenized
         self.vectorizer = TfidfVectorizer(
             lowercase=True,
             ngram_range=(1, 2),
@@ -89,6 +91,7 @@ class HybridIndex:
             max_features=50000,
         )
         tfidf = self.vectorizer.fit_transform(corpus)
+        del corpus
         n_components = min(128, max(2, tfidf.shape[0] - 1), tfidf.shape[1] - 1)
         if n_components >= 2:
             self.svd = TruncatedSVD(n_components=n_components, random_state=13)
@@ -97,6 +100,8 @@ class HybridIndex:
         else:
             self.svd = None
             self.dense = normalize(tfidf.toarray())
+        del tfidf
+        gc.collect()
 
     def save(self, name: str = "default") -> None:
         path = INDEX_DIR / name

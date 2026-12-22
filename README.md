@@ -10,7 +10,7 @@ FinRAG downloads the filing from EDGAR, keeps the tables intact, pulls the margi
 
 Live demo: https://finrag-zr06.onrender.com
 
-The demo already has Apple and 3M filings loaded. Ask a question there, or run it locally if you want the Llama agent.
+The demo already has Apple, 3M, and Microsoft filings loaded. Ask a question there, or run it locally if you want the Llama agent.
 
 ![FinRAG answering the Apple services margin question](assets/finrag-ui.png)
 

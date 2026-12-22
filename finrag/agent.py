@@ -579,7 +579,7 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
                 answer_parts.append(
                     f"From FY{old_year} to FY{new_year}, it {direction} by "
                     f"{change_text} "
-                    f"({series[new_year]} - {series[old_year]}) [{citation}]."
+                    f"({_format_metric(series[new_year], lowered)} - {_format_metric(series[old_year], lowered)}) [{citation}]."
                 )
                 if "margin" not in lowered:
                     change = pct_change(series[old_year], series[new_year])

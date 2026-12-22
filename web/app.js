@@ -26,7 +26,7 @@ async function refreshStatus() {
   const ingestNote = document.getElementById("ingest-note");
   if (health.hosted) {
     if (ingestNote) {
-      ingestNote.textContent = "Apple and 3M are already loaded on this public demo.";
+      ingestNote.textContent = "Apple, 3M, and Microsoft are already loaded. Ask a question about any of them.";
     }
     const ingestHeading = document.getElementById("ingest-heading");
     if (ingestHeading) ingestHeading.textContent = "Loaded companies";
