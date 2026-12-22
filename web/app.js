@@ -1,4 +1,5 @@
 const statusEl = document.getElementById("status");
+const statusNote = document.getElementById("status-note");
 const ingestForm = document.getElementById("ingest-form");
 const askForm = document.getElementById("ask-form");
 const ingestLog = document.getElementById("ingest-log");
@@ -12,43 +13,66 @@ const traceEl = document.getElementById("trace");
 const stepsEl = document.getElementById("agent-steps");
 const evalEl = document.getElementById("eval");
 const askButton = askForm.querySelector("button");
+const pipelineSteps = [...document.querySelectorAll(".step")];
+const sampleButtons = [...document.querySelectorAll(".sample")];
+const defaultQuestion = questionEl.value;
+let askedOnce = false;
 
 async function refreshStatus() {
   const [health, index] = await Promise.all([
     fetch("/api/health").then((response) => response.json()),
     fetch("/api/index").then((response) => response.json()),
   ]);
-  const tickers = health.tickers.length ? health.tickers.join(", ") : "none yet";
-  const mode = health.provider.agent
-    ? `${health.provider.model} with filing tools`
-    : "cited filing search";
-  statusEl.textContent = `${tickers} · ${health.chunks} passages · ${mode}`;
+  const names = { AAPL: "Apple", MMM: "3M", MSFT: "Microsoft" };
+  const tickers = health.tickers.length
+    ? health.tickers.map((ticker) => names[ticker] || ticker).join(", ")
+    : "none yet";
+  statusEl.textContent = `${tickers} · ${health.chunks} passages`;
+  statusNote.textContent = health.hosted
+    ? "Public demo. If it just woke up, give it a minute."
+    : health.provider.agent
+      ? `${health.provider.model} is ready with filing tools.`
+      : "Local run. Download another ticker if you want more filings.";
   const ingestNote = document.getElementById("ingest-note");
+  const ingestHeading = document.getElementById("ingest-heading");
   if (health.hosted) {
-    if (ingestNote) {
-      ingestNote.textContent = "Apple, 3M, and Microsoft are the companies loaded on this public demo. Ask a question about any of them.";
-    }
-    const ingestHeading = document.getElementById("ingest-heading");
-    if (ingestHeading) ingestHeading.textContent = "Loaded companies";
+    ingestNote.textContent = "These three companies are loaded on the public demo.";
+    ingestHeading.textContent = "Loaded companies";
     ingestForm.hidden = true;
+    document.getElementById("lede").textContent =
+      "Ask a question about Apple, 3M, or Microsoft. FinRAG finds the table, does the math, and cites the page.";
+  } else if (health.can_ingest) {
+    ingestForm.hidden = false;
+    ingestHeading.textContent = "Index a company";
+    ingestNote.textContent = "Apple, 3M, and Microsoft are already loaded. Add another ticker if you want more filings.";
   }
-  const latestByTicker = [];
-  const seen = new Set();
-  for (const item of index.filings || []) {
-    const key = `${item.ticker}-${item.form}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    latestByTicker.push(item);
+  renderFilings(index.filings || []);
+  return health;
+}
+
+function renderFilings(filings) {
+  const groups = new Map();
+  for (const item of filings) {
+    const key = item.ticker;
+    if (!groups.has(key)) groups.set(key, { company: item.company || item.ticker, items: [] });
+    const group = groups.get(key);
+    if (group.items.some((row) => row.form === item.form && row.fiscal_year === item.fiscal_year)) continue;
+    group.items.push(item);
   }
-  filingsEl.innerHTML = latestByTicker
-    .slice(0, 8)
-    .map(
-      (item) => `
-      <div class="filing">
-        <strong>${item.company || item.ticker} ${item.form}</strong>
-        <div class="muted">${item.ticker} · FY${item.fiscal_year || ""} · ${item.report_date || ""}</div>
-      </div>`
-    )
+  filingsEl.innerHTML = [...groups.values()]
+    .map((group) => {
+      const rows = group.items
+        .slice(0, 3)
+        .map(
+          (item) => `
+          <div class="filing">
+            <strong>${escapeHtml(item.form)} FY${escapeHtml(item.fiscal_year || "")}</strong>
+            <div class="muted">${escapeHtml(item.report_date || "")}</div>
+          </div>`
+        )
+        .join("");
+      return `<div class="company"><h3>${escapeHtml(group.company)}</h3>${rows}</div>`;
+    })
     .join("") || `<p class="muted">No filings indexed yet.</p>`;
 }
 
@@ -91,14 +115,18 @@ askForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const question = questionEl.value.trim();
   if (!question) return;
+  askedOnce = true;
+  setPipeline(1);
   answerEl.classList.remove("empty");
+  answerEl.classList.add("loading");
   answerEl.textContent = "Looking through the filings…";
-  evidenceEl.innerHTML = "";
+  evidenceEl.innerHTML = `<div class="empty-card">Pulling the table and the page citation…</div>`;
   calcEl.innerHTML = "";
   citationsEl.innerHTML = "";
   traceEl.textContent = "";
   stepsEl.innerHTML = "";
   askButton.disabled = true;
+  markSample(question);
   try {
     const response = await fetch("/api/ask", {
       method: "POST",
@@ -107,14 +135,17 @@ askForm.addEventListener("submit", async (event) => {
     });
     const data = await response.json();
     if (!response.ok) {
+      answerEl.classList.remove("loading");
       answerEl.textContent = data.detail || "Question failed";
+      evidenceEl.innerHTML = `<div class="empty-card">No evidence came back for that question.</div>`;
+      setPipeline(0);
       return;
     }
+    answerEl.classList.remove("loading");
     answerEl.innerHTML = renderAnswer(data.answer || "");
     const pipeline = data.pipeline || {};
-    const provider = data.provider || {};
-    const source = provider.agent ? provider.model : "cited search";
-    traceEl.textContent = `${pipeline.ticker || "Filing"} · ${source} · pages ${(pipeline.pages || []).join(", ") || "n/a"}`;
+    const pages = (pipeline.pages || []).join(", ") || "n/a";
+    traceEl.textContent = `${pipeline.ticker || "Filing"} · pages ${pages}`;
     stepsEl.innerHTML = (data.trace || [])
       .map(
         (item) => `
@@ -137,28 +168,57 @@ askForm.addEventListener("submit", async (event) => {
       .slice(0, 4)
       .map((item) => `<div class="chip">${escapeHtml(item.label)}</div>`)
       .join("");
-    evidenceEl.innerHTML = (data.evidence || [])
-      .slice(0, 4)
-      .map(
-        (item) => `
-        <div class="card">
-          <div class="chip">${escapeHtml(item.label)}</div>
-          <div class="muted">${item.chunk_type === "table" ? "Table" : "Filing text"} · <a href="${item.source_url}" target="_blank" rel="noreferrer">EDGAR</a></div>
-          ${renderEvidenceBody(item.text || "")}
-        </div>`
-      )
-      .join("");
+    const cards = (data.evidence || []).slice(0, 4);
+    evidenceEl.innerHTML = cards.length
+      ? cards
+          .map(
+            (item) => `
+            <div class="card">
+              <div class="chip">${escapeHtml(item.label)}</div>
+              <div class="muted">${item.chunk_type === "table" ? "Table" : "Filing text"} · <a href="${item.source_url}" target="_blank" rel="noreferrer">Open on EDGAR</a></div>
+              ${renderEvidenceBody(item.text || "")}
+            </div>`
+          )
+          .join("")
+      : `<div class="empty-card">No filing passages were returned.</div>`;
+    setPipeline(4);
+  } catch (error) {
+    answerEl.classList.remove("loading");
+    answerEl.textContent = "The demo could not finish that question. Try again in a moment.";
+    evidenceEl.innerHTML = `<div class="empty-card">The filing search did not finish.</div>`;
+    setPipeline(0);
   } finally {
     askButton.disabled = false;
   }
 });
 
-document.querySelectorAll(".sample").forEach((button) => {
+sampleButtons.forEach((button) => {
   button.addEventListener("click", () => {
     questionEl.value = button.dataset.q;
     askForm.requestSubmit();
   });
 });
+
+questionEl.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    event.preventDefault();
+    askForm.requestSubmit();
+  }
+});
+
+function markSample(question) {
+  sampleButtons.forEach((button) => {
+    button.classList.toggle("active", button.dataset.q === question);
+  });
+}
+
+function setPipeline(step) {
+  pipelineSteps.forEach((item) => {
+    const value = Number(item.dataset.step);
+    item.classList.toggle("done", step > 0 && value < step);
+    item.classList.toggle("active", value === step || (step === 4 && value === 4));
+  });
+}
 
 function renderAnswer(text) {
   return escapeHtml(text).replace(/\[([^\]]+)\]/g, ' <span class="cite">$1</span>');
@@ -176,6 +236,14 @@ function formatCalc(item) {
   return `${label} = ${item.result}`;
 }
 
+function cleanCell(cell) {
+  return String(cell || "")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .replace(/\s+,/g, ",")
+    .trim();
+}
+
 function renderEvidenceBody(text) {
   const raw = String(text || "").trim();
   const lines = raw.split(/\n/).map((line) => line.trim()).filter(Boolean);
@@ -183,14 +251,14 @@ function renderEvidenceBody(text) {
   if (tableLines.length >= 2 && tableLines.length >= Math.ceil(lines.length * 0.6)) {
     const rows = tableLines
       .filter((line) => !/^[-:| ]+$/.test(line.replace(/\|/g, "")))
-      .map((line) => line.replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim()));
+      .map((line) => line.replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cleanCell(cell)));
     if (rows.length >= 2) {
       const [head, ...body] = rows;
-      return `<table class="filing-table"><thead><tr>${head
+      return `<div class="table-wrap"><table class="filing-table"><thead><tr>${head
         .map((cell) => `<th>${escapeHtml(cell)}</th>`)
         .join("")}</tr></thead><tbody>${body
         .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`)
-        .join("")}</tbody></table>`;
+        .join("")}</tbody></table></div>`;
     }
   }
   return `<pre>${escapeHtml(raw.slice(0, 900))}</pre>`;
@@ -208,5 +276,13 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;");
 }
 
-refreshStatus();
-refreshEval();
+async function boot() {
+  const health = await refreshStatus();
+  await refreshEval();
+  if (!askedOnce && questionEl.value.trim() === defaultQuestion) {
+    askForm.requestSubmit();
+  }
+  return health;
+}
+
+boot();

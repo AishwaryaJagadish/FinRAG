@@ -8,70 +8,84 @@
   </head>
   <body>
     <header class="topbar">
-      <div>
+      <div class="brand">
         <p class="eyebrow">SEC 10-K and 10-Q filings</p>
         <h1>FinRAG</h1>
-        <p class="lede">Ask a question about a filing. FinRAG finds the table, does the math, and cites the page. If the demo is waking up, give it a minute. The Llama agent runs in the local version.</p>
+        <p class="lede" id="lede">Ask a question about a filing. FinRAG finds the table, does the math, and cites the page.</p>
       </div>
-      <div class="status" id="status">Loading index…</div>
+      <div class="status-wrap">
+        <div class="status" id="status">Loading filings…</div>
+        <p class="status-note" id="status-note">Apple, 3M, and Microsoft are ready to ask.</p>
+      </div>
     </header>
 
-    <section class="pipeline" id="pipeline">
-      <div class="step"><span>1</span> Download filings</div>
-      <div class="step"><span>2</span> Keep tables intact</div>
-      <div class="step"><span>3</span> Search the filing</div>
-      <div class="step"><span>4</span> Read the numbers</div>
-      <div class="step"><span>5</span> Cite the page</div>
+    <section class="pipeline" id="pipeline" aria-label="How a question is answered">
+      <div class="step" data-step="1"><span>1</span> Find the filing</div>
+      <div class="step" data-step="2"><span>2</span> Keep the table</div>
+      <div class="step" data-step="3"><span>3</span> Read the numbers</div>
+      <div class="step" data-step="4"><span>4</span> Cite the page</div>
     </section>
 
     <main class="layout">
-      <aside class="panel">
-        <h2 id="ingest-heading">Index a company</h2>
-        <p class="muted" id="ingest-note">Apple, 3M, and Microsoft are already loaded. Add another ticker if you want more filings.</p>
-        <form id="ingest-form">
+      <aside class="panel companies">
+        <h2 id="ingest-heading">Loaded companies</h2>
+        <p class="muted" id="ingest-note">Apple, 3M, and Microsoft are loaded. Ask a question about any of them.</p>
+        <form id="ingest-form" hidden>
           <label>
             Ticker
             <input id="ticker" name="ticker" value="AAPL" maxlength="8" />
           </label>
-          <button type="submit">Ingest filings</button>
+          <button type="submit">Download filings</button>
         </form>
         <div id="ingest-log" class="log"></div>
-        <h3>Indexed filings</h3>
         <div id="filings" class="filings"></div>
-        <h3>Try a question</h3>
-        <button class="ghost sample" data-q="How did Apple's services margin change over the last three years, and what did management say drove it?">
-          Apple services margin
-        </button>
-        <button class="ghost sample" data-q="What was Apple's total net sales in the latest 10-K?">
-          Apple net sales
-        </button>
-        <button class="ghost sample" data-q="What is the FY2018 capital expenditure amount (in USD millions) for 3M?">
-          3M capital expenditure
-        </button>
-        <button class="ghost sample" data-q="What was Microsoft's total revenue in the latest 10-K?">
-          Microsoft revenue
-        </button>
-        <button class="ghost sample" data-q="What was Microsoft's net income in FY2026?">
-          Microsoft net income
-        </button>
       </aside>
 
       <section class="panel chat">
-        <h2>Ask a question</h2>
+        <div class="panel-head">
+          <h2>Ask a question</h2>
+          <p class="muted">Pick a sample, or write your own.</p>
+        </div>
+        <div class="samples" id="samples">
+          <button class="sample" data-q="How did Apple's services margin change over the last three years, and what did management say drove it?">
+            Apple services margin
+          </button>
+          <button class="sample" data-q="What was Apple's total net sales in the latest 10-K?">
+            Apple net sales
+          </button>
+          <button class="sample" data-q="What is the FY2018 capital expenditure amount (in USD millions) for 3M?">
+            3M capital expenditure
+          </button>
+          <button class="sample" data-q="What was Microsoft's total revenue in the latest 10-K?">
+            Microsoft revenue
+          </button>
+          <button class="sample" data-q="What was Microsoft's net income in FY2026?">
+            Microsoft net income
+          </button>
+        </div>
         <form id="ask-form">
-          <textarea id="question" rows="4" placeholder="How did Apple's services margin change over the last three years, and what did management say drove it?">How did Apple's services margin change over the last three years, and what did management say drove it?</textarea>
-          <button type="submit">Get answer</button>
+          <label class="sr-only" for="question">Question</label>
+          <textarea id="question" rows="3" placeholder="How did Apple's services margin change over the last three years, and what did management say drove it?">How did Apple's services margin change over the last three years, and what did management say drove it?</textarea>
+          <div class="ask-row">
+            <p class="hint">Press Ctrl or Command + Enter to ask</p>
+            <button type="submit">Get answer</button>
+          </div>
         </form>
+        <article id="answer" class="answer empty">The figure, the calculation, and the filing page will show up here.</article>
+        <div id="citations" class="citations"></div>
         <div id="trace" class="trace"></div>
         <ol id="agent-steps" class="agent-steps"></ol>
-        <article id="answer" class="answer empty">The answer will show the figure, the calculation, and the filing page.</article>
-        <div id="citations" class="citations"></div>
       </section>
 
-      <aside class="panel">
-        <h2>Evidence</h2>
+      <aside class="panel evidence-panel">
+        <div class="panel-head">
+          <h2>Evidence</h2>
+          <p class="muted">The table and page behind the answer.</p>
+        </div>
         <div id="calculations"></div>
-        <div id="evidence" class="evidence"></div>
+        <div id="evidence" class="evidence">
+          <div class="empty-card">Ask a question to see the filing table and the EDGAR page.</div>
+        </div>
         <div id="eval" class="eval"></div>
       </aside>
     </main>
