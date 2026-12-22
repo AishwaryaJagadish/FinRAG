@@ -119,7 +119,11 @@ def find_row_values(table_text: str, labels: list[str]) -> dict[str, Any] | None
         return None
     years: list[str] = []
     for row in rows[:8]:
-        found_years = [cell.strip() for cell in row if re.fullmatch(r"20\d{2}", cell.strip())]
+        found_years = []
+        for cell in row:
+            match = re.fullmatch(r"(20\d{2})\*?", cell.strip())
+            if match:
+                found_years.append(match.group(1))
         if len(found_years) >= 2:
             years = found_years
             break

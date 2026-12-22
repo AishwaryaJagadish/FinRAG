@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 
 from finrag.agent import answer_question
-from finrag.config import EVAL_DIR, SEC_USER_AGENT
+from finrag.config import DEMO_EVAL, DEMO_QUESTIONS, EVAL_DIR, SEC_USER_AGENT
 from finrag.ingest import ingest_ticker, load_default_index, rebuild_index
 from finrag.llm import chat, provider_status
 from finrag.retrieve import INDEX, HybridIndex
@@ -71,10 +71,10 @@ def _years_for_row(row: dict) -> list[int]:
 
 
 def latest_results() -> dict | None:
-    path = EVAL_DIR / "latest_results.json"
-    if not path.exists():
-        return None
-    return json.loads(path.read_text())
+    for path in (DEMO_EVAL, EVAL_DIR / "latest_results.json"):
+        if path.exists():
+            return json.loads(path.read_text())
+    return None
 
 
 def _gold_numbers(answer: str) -> list[float]:
@@ -182,6 +182,76 @@ def run_eval(limit: int = 8, company: str | None = None) -> dict:
         "results": results,
     }
     (EVAL_DIR / "latest_results.json").write_text(json.dumps(summary, indent=2))
+    return summary
+
+
+def _normalize_number(value: str) -> str:
+    cleaned = value.replace(",", "").replace("$", "").strip()
+    if cleaned.endswith("%"):
+        cleaned = cleaned[:-1]
+    try:
+        number = float(cleaned)
+    except ValueError:
+        return cleaned
+    if number.is_integer():
+        return str(int(number))
+    return f"{number:.2f}".rstrip("0").rstrip(".")
+
+
+def _answer_has_gold(text: str, gold: list[str]) -> bool:
+    haystack = text.replace(",", "").replace("$", "")
+    compact = haystack.replace(".00", "")
+    for item in gold:
+        variants = {item, item.replace(",", ""), _normalize_number(item)}
+        if item.endswith("0") and "." in item:
+            variants.add(item.rstrip("0").rstrip("."))
+        if not any(variant and variant in haystack or variant in compact for variant in variants):
+            return False
+    return True
+
+
+def run_demo_eval() -> dict:
+    load_default_index()
+    rows = json.loads(DEMO_QUESTIONS.read_text())
+    results = []
+    for row in rows:
+        question = row["question"]
+        ticker = row["ticker"]
+        gold = [str(item) for item in row["gold"]]
+        retrieval_gold = [str(item) for item in row.get("retrieval_gold") or gold]
+        keyword_hits = INDEX.search(question, ticker=ticker, strategy="keyword", top_k=5)
+        hybrid_hits = INDEX.search(question, ticker=ticker, strategy="hybrid_rerank", top_k=5)
+        answered = answer_question(question, ticker=ticker, prefer_agent=False)
+        keyword_text = "\n".join(hit.chunk.get("text") or "" for hit in keyword_hits)
+        hybrid_text = "\n".join(hit.chunk.get("text") or "" for hit in hybrid_hits)
+        answer = answered.get("answer") or ""
+        results.append(
+            {
+                "id": row["id"],
+                "ticker": ticker,
+                "question": question,
+                "gold": gold,
+                "keyword_rag_hit": _answer_has_gold(keyword_text, retrieval_gold),
+                "finrag_retrieval_hit": _answer_has_gold(hybrid_text, retrieval_gold),
+                "finrag_hit": _answer_has_gold(answer, gold),
+                "finrag_answer": answer,
+                "citation": (answered.get("citations") or [{}])[0].get("label"),
+            }
+        )
+    summary = {
+        "n": len(results),
+        "company": "Apple, 3M, and Microsoft",
+        "basic_rag": _rate(results, "keyword_rag_hit"),
+        "keyword_rag": _rate(results, "keyword_rag_hit"),
+        "finrag_retrieval": _rate(results, "finrag_retrieval_hit"),
+        "finrag": _rate(results, "finrag_hit"),
+        "note": (
+            "A hit means every gold figure from the loaded filing appears in the output. "
+            "Keyword scores retrieved passages. FinRAG scores the cited answer."
+        ),
+        "results": results,
+    }
+    DEMO_EVAL.write_text(json.dumps(summary, indent=2))
     return summary
 
 

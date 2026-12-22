@@ -7,7 +7,7 @@ import os
 import uvicorn
 
 from finrag.agent import answer_question
-from finrag.eval import run_eval
+from finrag.eval import run_demo_eval, run_eval
 from finrag.ingest import ingest_ticker, load_default_index, rebuild_index
 
 
@@ -32,6 +32,7 @@ def main() -> None:
     evaluate = sub.add_parser("eval", help="Run a FinanceBench comparison")
     evaluate.add_argument("--limit", type=int, default=8)
     evaluate.add_argument("--company", default="")
+    evaluate.add_argument("--demo", action="store_true", help="Score the loaded demo filings")
 
     args = parser.parse_args()
     if args.command == "ingest":
@@ -45,7 +46,10 @@ def main() -> None:
     elif args.command == "serve":
         uvicorn.run("finrag.api:app", host=args.host, port=args.port, reload=False)
     elif args.command == "eval":
-        print(json.dumps(run_eval(limit=args.limit, company=args.company or None), indent=2))
+        if args.demo:
+            print(json.dumps(run_demo_eval(), indent=2))
+        else:
+            print(json.dumps(run_eval(limit=args.limit, company=args.company or None), indent=2))
 
 
 if __name__ == "__main__":

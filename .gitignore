@@ -11,6 +11,8 @@ data/cache/
 data/eval/
 !data/demo/
 !data/demo/chunks.json
+!data/demo/questions.json
+!data/demo/eval.json
 *.npy
 .pytest_cache/
 .github/*.png

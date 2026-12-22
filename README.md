@@ -93,9 +93,11 @@ If `OPENAI_API_KEY` is set, that model is used instead of Ollama.
 
 ## Eval
 
-I ran 8 open FinanceBench questions for 3M. The cited answers got the gold figure 6 times. The useful check for me was the capex question: the cash flow table has the number as a negative purchase, so the answer has to flip the sign and still cite the page.
+I checked 12 questions against the Apple, 3M, and Microsoft filings on the public demo. Each gold figure comes from those filings. Keyword search found the figure 7 times. Hybrid retrieval found it 11 times. The cited FinRAG answer had it all 12 times.
 
-This is a small slice, not a full FinanceBench score.
+The useful check for me was still the 3M capex question: the cash flow table has the number as a negative purchase, so the answer has to flip the sign and still cite the page.
+
+This is a demo check on the loaded filings, not a full FinanceBench score.
 
 ## Layout
 

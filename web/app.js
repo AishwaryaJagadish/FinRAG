@@ -61,11 +61,11 @@ async function refreshEval() {
   }
   evalEl.innerHTML = `
     <div class="scoreboard">
-      <div class="score"><strong>${formatRate(data.basic_rag)}</strong>Basic RAG</div>
       <div class="score"><strong>${formatRate(data.keyword_rag)}</strong>Keyword</div>
+      <div class="score"><strong>${formatRate(data.finrag_retrieval)}</strong>Hybrid</div>
       <div class="score"><strong>${formatRate(data.finrag)}</strong>FinRAG</div>
     </div>
-    <p>FinanceBench check on ${data.n} questions${data.company ? ` for ${data.company}` : ""}.</p>
+    <p>Checked on ${data.n} questions from the ${data.company || "loaded"} filings. A hit means the filing figure shows up in the result.</p>
   `;
 }
 

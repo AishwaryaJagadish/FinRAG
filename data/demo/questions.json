@@ -1,0 +1,75 @@
+[
+  {
+    "id": "aapl-services-margin",
+    "ticker": "AAPL",
+    "question": "How did Apple's services margin change over the last three years, and what did management say drove it?",
+    "gold": ["73.90", "75.40", "76.20"]
+  },
+  {
+    "id": "aapl-net-sales",
+    "ticker": "AAPL",
+    "question": "What was Apple's total net sales in the latest 10-K?",
+    "gold": ["478834"]
+  },
+  {
+    "id": "aapl-net-income",
+    "ticker": "AAPL",
+    "question": "What was Apple's net income in the latest 10-K?",
+    "gold": ["132175"]
+  },
+  {
+    "id": "aapl-rnd",
+    "ticker": "AAPL",
+    "question": "What was Apple's research and development expense in the latest 10-K?",
+    "gold": ["45765"]
+  },
+  {
+    "id": "mmm-capex-2018",
+    "ticker": "MMM",
+    "question": "What is the FY2018 capital expenditure amount (in USD millions) for 3M?",
+    "gold": ["1577"]
+  },
+  {
+    "id": "mmm-ppne-2018",
+    "ticker": "MMM",
+    "question": "What is the year end FY2018 net PPNE for 3M? Answer in USD billions.",
+    "gold": ["8.74"],
+    "retrieval_gold": ["8738"]
+  },
+  {
+    "id": "mmm-net-sales-latest",
+    "ticker": "MMM",
+    "question": "What was 3M's total net sales in the latest 10-K?",
+    "gold": ["24948"]
+  },
+  {
+    "id": "msft-revenue",
+    "ticker": "MSFT",
+    "question": "What was Microsoft's total revenue in the latest 10-K?",
+    "gold": ["331839"]
+  },
+  {
+    "id": "msft-net-income",
+    "ticker": "MSFT",
+    "question": "What was Microsoft's net income in FY2026?",
+    "gold": ["133749"]
+  },
+  {
+    "id": "msft-revenue-three-years",
+    "ticker": "MSFT",
+    "question": "How did Microsoft's revenue change over the last three years?",
+    "gold": ["245122", "281724", "331839"]
+  },
+  {
+    "id": "msft-operating-income",
+    "ticker": "MSFT",
+    "question": "What was Microsoft's operating income in FY2026?",
+    "gold": ["155237"]
+  },
+  {
+    "id": "msft-rnd",
+    "ticker": "MSFT",
+    "question": "What was Microsoft's research and development expense in FY2026?",
+    "gold": ["35562"]
+  }
+]

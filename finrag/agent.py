@@ -44,10 +44,15 @@ For margin changes, report percentage points, not a percent change of the margin
 """
 
 
-def answer_question(question: str, ticker: str | None = None, strategy: str = "hybrid_rerank") -> dict[str, Any]:
+def answer_question(
+    question: str,
+    ticker: str | None = None,
+    strategy: str = "hybrid_rerank",
+    prefer_agent: bool = True,
+) -> dict[str, Any]:
     detected = ticker.upper() if ticker else _detect_ticker(question)
     status = provider_status()
-    if status.get("agent"):
+    if prefer_agent and status.get("agent"):
         try:
             result = _agent_answer(question, detected, strategy)
             result["provider"] = status
@@ -117,7 +122,7 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
     if "margin" in question.lower() and "services" in question.lower():
         labels = ["services"]
     if labels:
-        extracted = _read_table(labels, hits, prefer_percent="margin" in question.lower())
+        extracted = _read_table(labels, hits, prefer_percent="margin" in question.lower(), question=question)
         if extracted:
             calculations.append(
                 {
@@ -280,7 +285,7 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
 
 def _grounded_facts(question: str, hits: list[Hit], labels: list[str]) -> dict[str, Any]:
     merged_labels = list(dict.fromkeys([*(labels or []), *_candidate_labels(question)]))
-    extracted = _read_table(merged_labels, hits, prefer_percent="margin" in question.lower())
+    extracted = _read_table(merged_labels, hits, prefer_percent="margin" in question.lower(), question=question)
     facts: dict[str, Any] = {
         "series": extracted,
         "drivers": _driver_sentences(hits)[:3],
@@ -497,7 +502,7 @@ def _run_tool(name: str, arguments: dict[str, Any], ticker: str | None, hits: li
         labels = arguments.get("labels") or arguments.get("label") or []
         if isinstance(labels, str):
             labels = [labels]
-        extracted = _read_table([str(label) for label in labels], hits)
+        extracted = _read_table([str(label) for label in labels], hits, question=str(arguments.get("question") or ""))
         return extracted or {"error": "No matching table row found"}
     if name == "calculate":
         return calculate(str(arguments["expression"]))
@@ -508,7 +513,12 @@ def _run_tool(name: str, arguments: dict[str, Any], ticker: str | None, hits: li
     raise ValueError(f"Unknown tool: {name}")
 
 
-def _read_table(labels: list[str], hits: list[Hit], prefer_percent: bool = False) -> dict[str, Any] | None:
+def _read_table(
+    labels: list[str],
+    hits: list[Hit],
+    prefer_percent: bool = False,
+    question: str = "",
+) -> dict[str, Any] | None:
     table_hits = [hit for hit in hits if hit.chunk.get("chunk_type") == "table"] or hits
     best = None
     best_score = -1
@@ -526,7 +536,7 @@ def _read_table(labels: list[str], hits: list[Hit], prefer_percent: bool = False
         looks_percent = ("%" in text or "percentage" in text.lower()) and values and max(abs(v) for v in values) <= 100
         if prefer_percent and not looks_percent:
             continue
-        score = _row_choice_score(found["label"], text, hit, labels)
+        score = _row_choice_score(found["label"], text, hit, labels, question)
         if prefer_percent and looks_percent:
             score += 5
         if score > best_score:
@@ -543,6 +553,23 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
         if labels:
             extra = INDEX.search(f"{question} {labels}", ticker=ticker, strategy="hybrid_rerank", top_k=8)
             hits = _merge_hits(hits, extra)
+        if "latest" in lowered:
+            latest_year = max(
+                (
+                    int(chunk["fiscal_year"])
+                    for chunk in INDEX.chunks
+                    if chunk.get("ticker") == ticker and chunk.get("form") == "10-K" and chunk.get("fiscal_year")
+                ),
+                default=None,
+            )
+            if latest_year:
+                extra = INDEX.search(
+                    f"{question} FY{latest_year} 10-K {labels}",
+                    ticker=ticker,
+                    strategy="hybrid_rerank",
+                    top_k=8,
+                )
+                hits = _merge_hits(hits, extra)
     extracted = _extract_metric_series(question, hits)
     narrative = _driver_sentences(hits)
     answer_parts: list[str] = []
@@ -562,7 +589,7 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
             years = years[-3:]
         elif "latest" in lowered and years:
             years = [years[-1]]
-        label = extracted["label"]
+        label = re.sub(r"\s*\((?:in )?millions\)", "", extracted["label"], flags=re.I).strip()
         if "margin" in lowered and "margin" not in label.lower():
             label = f"{label} margin"
         answer_parts.append(_series_sentence(label, series, years, citation, lowered))
@@ -653,7 +680,7 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
             series = {year: value for year, value in found["by_year"].items() if value is not None}
             if wants_margin and series and max(abs(v) for v in series.values()) > 100:
                 continue
-            score = _row_choice_score(found["label"], text, hit, preferred_labels)
+            score = _row_choice_score(found["label"], text, hit, preferred_labels, question)
             if score > best_score:
                 best = {
                     "label": found["label"] + (" margin" if wants_margin and "margin" not in found["label"].lower() else ""),
@@ -669,7 +696,7 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
     for hit in table_hits:
         found = find_row_values(hit.chunk["text"], labels)
         if found and found.get("by_year"):
-            score = _row_choice_score(found["label"], hit.chunk["text"], hit, labels)
+            score = _row_choice_score(found["label"], hit.chunk["text"], hit, labels, question)
             if score > best_score:
                 best = {
                     "label": found["label"],
@@ -680,7 +707,11 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
     return best
 
 
-def _row_choice_score(label: str, text: str, hit: Hit, labels: list[str]) -> int:
+def _wants_quarter(question: str) -> bool:
+    return bool(re.search(r"\bq[1-4]\b|\bquarter\b|10-q|three months|nine months", question.lower()))
+
+
+def _row_choice_score(label: str, text: str, hit: Hit, labels: list[str], question: str = "") -> int:
     label_l = label.lower().strip(" :")
     text_l = text.lower()
     score = 0
@@ -696,6 +727,19 @@ def _row_choice_score(label: str, text: str, hit: Hit, labels: list[str]) -> int
         score -= 8
     if "segment" in text_l and "total revenue" not in text_l:
         score -= 3
+    if "segment" in label_l or "reportable" in label_l:
+        score -= 12
+    if question and not _wants_quarter(question):
+        if hit.chunk.get("form") == "10-K":
+            score += 8
+        elif hit.chunk.get("form") == "10-Q":
+            score -= 8
+        if "three months" in text_l or "nine months" in text_l:
+            score -= 6
+        if "year ended" in text_l or "years ended" in text_l:
+            score += 4
+    if "latest" in question.lower():
+        score += max(0, int(hit.chunk.get("fiscal_year") or 0) - 2018)
     return score
 
 

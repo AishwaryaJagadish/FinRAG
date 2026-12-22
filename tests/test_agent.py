@@ -1,4 +1,4 @@
-from finrag.agent import _clean_driver, _parse_json, _public_trace, _read_table, _series_sentence
+from finrag.agent import _clean_driver, _parse_json, _public_trace, _read_table, _row_choice_score, _series_sentence
 from finrag.retrieve import Hit
 
 
@@ -90,3 +90,76 @@ def test_series_sentence_reads_like_a_plain_answer():
     assert "73.90% in FY2024" in text
     assert "76.20% in FY2026" in text
     assert "FY2024 =" not in text
+
+
+def test_annual_10k_beats_quarterly_table():
+    annual = Hit(
+        chunk={
+            "id": "k",
+            "ticker": "MSFT",
+            "form": "10-K",
+            "fiscal_year": 2026,
+            "section": "Item 7",
+            "page": 39,
+            "chunk_type": "table",
+            "text": "| Research and development | 35,562 | 32,488 |",
+        },
+        score=1.0,
+    )
+    quarterly = Hit(
+        chunk={
+            "id": "q",
+            "ticker": "MSFT",
+            "form": "10-Q",
+            "fiscal_year": 2026,
+            "section": "Item 1",
+            "page": 2,
+            "chunk_type": "table",
+            "text": "| Total revenue | 92,279 |\n| Research and development | 9,047 |",
+        },
+        score=1.0,
+    )
+    question = "What was Microsoft's research and development expense in FY2026?"
+    annual_score = _row_choice_score("Research and development", annual.chunk["text"], annual, ["research and development"], question)
+    quarterly_score = _row_choice_score("Research and development", quarterly.chunk["text"], quarterly, ["research and development"], question)
+    assert annual_score > quarterly_score
+
+
+def test_consolidated_net_sales_beats_segment_total():
+    consolidated = Hit(
+        chunk={
+            "id": "c",
+            "ticker": "MMM",
+            "form": "10-K",
+            "fiscal_year": 2025,
+            "section": "Item 8",
+            "page": 39,
+            "chunk_type": "table",
+            "text": "| Years ended December 31, | 2025 | 2024 | 2023 |\n| Net sales | 24,948 | 24,575 | 24,610 |",
+        },
+        score=1.0,
+    )
+    segment = Hit(
+        chunk={
+            "id": "s",
+            "ticker": "MMM",
+            "form": "10-K",
+            "fiscal_year": 2025,
+            "section": "Item 8",
+            "page": 100,
+            "chunk_type": "table",
+            "text": "| Total reportable business segment net sales | 24,576 |",
+        },
+        score=1.0,
+    )
+    question = "What was 3M's total net sales in the latest 10-K?"
+    labels = ["total net sales", "net sales"]
+    consolidated_score = _row_choice_score("Net sales", consolidated.chunk["text"], consolidated, labels, question)
+    segment_score = _row_choice_score(
+        "Total reportable business segment net sales",
+        segment.chunk["text"],
+        segment,
+        labels,
+        question,
+    )
+    assert consolidated_score > segment_score

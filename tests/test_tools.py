@@ -51,3 +51,12 @@ def test_find_row_values():
     assert found["label"] == "Revenue"
     assert found["by_year"]["2026"] == 331839
     assert found["by_year"]["2025"] == 281724
+
+    starred = """
+| (Dollars in millions, except per share amounts) | 2018* | 2017 | 2016 | 2015 | 2014 |
+| --- | --- | --- | --- | --- | --- |
+| Net sales | 32,765 | 31,657 | 30,109 | 30,274 | 31,821 |
+"""
+    found = find_row_values(starred, ["net sales"])
+    assert found["by_year"]["2018"] == 32765
+    assert found["by_year"]["2017"] == 31657

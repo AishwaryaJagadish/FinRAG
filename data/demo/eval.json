@@ -1,0 +1,171 @@
+{
+  "n": 12,
+  "company": "Apple, 3M, and Microsoft",
+  "basic_rag": 0.583,
+  "keyword_rag": 0.583,
+  "finrag_retrieval": 0.917,
+  "finrag": 1.0,
+  "note": "A hit means every gold figure from the loaded filing appears in the output. Keyword scores retrieved passages. FinRAG scores the cited answer.",
+  "results": [
+    {
+      "id": "aapl-services-margin",
+      "ticker": "AAPL",
+      "question": "How did Apple's services margin change over the last three years, and what did management say drove it?",
+      "gold": [
+        "73.90",
+        "75.40",
+        "76.20"
+      ],
+      "keyword_rag_hit": false,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Services margin was 73.90% in FY2024, 75.40% in FY2025, and 76.20% in FY2026. [AAPL 10-K FY2026 Item 7. Management's Discussion and Analysis p.26] From FY2024 to FY2026, it rose by 2.30 percentage points (76.20% - 73.90%) [AAPL 10-K FY2026 Item 7. Management's Discussion and Analysis p.26]. Management said Services gross margin increased during 2026 compared to 2025 primarily due to higher Services net sales and a different mix of services, partially offset by higher costs. [AAPL 10-K FY2026 Item 7. Management's Discussion and Analysis p.26]",
+      "citation": "AAPL 10-K FY2026 Item 7. Management's Discussion and Analysis p.26"
+    },
+    {
+      "id": "aapl-net-sales",
+      "ticker": "AAPL",
+      "question": "What was Apple's total net sales in the latest 10-K?",
+      "gold": [
+        "478834"
+      ],
+      "keyword_rag_hit": true,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Total net sales were $478,834 million in FY2026. [AAPL 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.31]",
+      "citation": "AAPL 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.38"
+    },
+    {
+      "id": "aapl-net-income",
+      "ticker": "AAPL",
+      "question": "What was Apple's net income in the latest 10-K?",
+      "gold": [
+        "132175"
+      ],
+      "keyword_rag_hit": true,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Net income was $132,175 million in FY2026. [AAPL 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.31]",
+      "citation": "AAPL 10-K FY2026 Item 15. Exhibit and Financial Statement Schedules p.58"
+    },
+    {
+      "id": "aapl-rnd",
+      "ticker": "AAPL",
+      "question": "What was Apple's research and development expense in the latest 10-K?",
+      "gold": [
+        "45765"
+      ],
+      "keyword_rag_hit": false,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Research and development was $45,765 million in FY2026. [AAPL 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.31]",
+      "citation": "AAPL 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.31"
+    },
+    {
+      "id": "mmm-capex-2018",
+      "ticker": "MMM",
+      "question": "What is the FY2018 capital expenditure amount (in USD millions) for 3M?",
+      "gold": [
+        "1577"
+      ],
+      "keyword_rag_hit": true,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Purchases of property, plant and equipment (PP&E) were $1,577 million in FY2018. [MMM 10-K FY2018 Item 7. Management's Discussion and Analysis p.48]",
+      "citation": "MMM 10-K FY2018 Item 7. Management's Discussion and Analysis p.48"
+    },
+    {
+      "id": "mmm-ppne-2018",
+      "ticker": "MMM",
+      "question": "What is the year end FY2018 net PPNE for 3M? Answer in USD billions.",
+      "gold": [
+        "8.74"
+      ],
+      "keyword_rag_hit": false,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Property, plant and equipment - net was $8.74 billion in FY2018. [MMM 10-K FY2018 Item 8. Financial Statements and Supplementary Data p.80]",
+      "citation": "MMM 10-K FY2018 Item 8. Financial Statements and Supplementary Data p.59"
+    },
+    {
+      "id": "mmm-net-sales-latest",
+      "ticker": "MMM",
+      "question": "What was 3M's total net sales in the latest 10-K?",
+      "gold": [
+        "24948"
+      ],
+      "keyword_rag_hit": true,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Net sales were $24,948 million in FY2025. [MMM 10-K FY2025 Item 7. Management's Discussion and Analysis p.19]",
+      "citation": "MMM 10-K FY2025 Item 7. Management's Discussion and Analysis p.27"
+    },
+    {
+      "id": "msft-revenue",
+      "ticker": "MSFT",
+      "question": "What was Microsoft's total revenue in the latest 10-K?",
+      "gold": [
+        "331839"
+      ],
+      "keyword_rag_hit": true,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Total revenue was $331,839 million in FY2026. [MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.49]",
+      "citation": "MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.83"
+    },
+    {
+      "id": "msft-net-income",
+      "ticker": "MSFT",
+      "question": "What was Microsoft's net income in FY2026?",
+      "gold": [
+        "133749"
+      ],
+      "keyword_rag_hit": true,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Net income was $133,749 million in FY2026. [MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.49]",
+      "citation": "MSFT 10-K FY2026 Item 7. Management's Discussion and Analysis p.40"
+    },
+    {
+      "id": "msft-revenue-three-years",
+      "ticker": "MSFT",
+      "question": "How did Microsoft's revenue change over the last three years?",
+      "gold": [
+        "245122",
+        "281724",
+        "331839"
+      ],
+      "keyword_rag_hit": false,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Total revenue was $245,122 million in FY2024, $281,724 million in FY2025, and $331,839 million in FY2026. [MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.49] From FY2024 to FY2026, it rose by $86,717 million ($331,839 million - $245,122 million) [MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.49]. That is a 35.38% change from the FY2024 base.",
+      "citation": "MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.83"
+    },
+    {
+      "id": "msft-operating-income",
+      "ticker": "MSFT",
+      "question": "What was Microsoft's operating income in FY2026?",
+      "gold": [
+        "155237"
+      ],
+      "keyword_rag_hit": true,
+      "finrag_retrieval_hit": true,
+      "finrag_hit": true,
+      "finrag_answer": "Operating income was $155,237 million in FY2026. [MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.49]",
+      "citation": "MSFT 10-K FY2026 Item 8. Financial Statements and Supplementary Data p.83"
+    },
+    {
+      "id": "msft-rnd",
+      "ticker": "MSFT",
+      "question": "What was Microsoft's research and development expense in FY2026?",
+      "gold": [
+        "35562"
+      ],
+      "keyword_rag_hit": false,
+      "finrag_retrieval_hit": false,
+      "finrag_hit": true,
+      "finrag_answer": "Research and development was $35,562 million in FY2026. [MSFT 10-K FY2026 Item 7. Management's Discussion and Analysis p.39]",
+      "citation": "MSFT 10-K FY2026 Item 7. Management's Discussion and Analysis p.39"
+    }
+  ]
+}

@@ -138,6 +138,16 @@ class HybridIndex:
     def indexed_tickers(self) -> list[str]:
         return sorted({chunk["ticker"] for chunk in self.chunks})
 
+    def _latest_10k_year(self, ticker: str | None) -> int | None:
+        years = [
+            int(chunk["fiscal_year"])
+            for chunk in self.chunks
+            if chunk.get("form") == "10-K"
+            and chunk.get("fiscal_year")
+            and (ticker is None or chunk.get("ticker") == str(ticker).upper())
+        ]
+        return max(years) if years else None
+
     def search(
         self,
         query: str,
@@ -149,6 +159,10 @@ class HybridIndex:
             return []
         query = expand_query(query)
         years = {int(year) for year in re.findall(r"20\d{2}", query)}
+        wants_latest = "latest" in query.lower()
+        latest_year = self._latest_10k_year(ticker) if wants_latest else None
+        if wants_latest and latest_year and not years:
+            years = {latest_year}
         candidate_ids = [
             i
             for i, chunk in enumerate(self.chunks)
@@ -229,13 +243,20 @@ class HybridIndex:
                 score += 0.12
             if wants_drivers and hit.chunk.get("chunk_type") == "text":
                 score += 0.12
+            wants_quarter = bool(re.search(r"\bq[1-4]\b|\bquarter\b|10-q|three months|nine months", query.lower()))
             if hit.chunk.get("form") == "10-K":
-                score += 0.04
+                score += 0.04 if wants_quarter else 0.14
+            if not wants_quarter and hit.chunk.get("form") == "10-Q":
+                score -= 0.08
             if "percentage" in text.lower() and "margin" in query.lower():
                 score += 0.1
             years = re.findall(r"20\d{2}", query)
             if years and any(year in text for year in years):
                 score += 0.08
+            if "latest" in query.lower() and hit.chunk.get("form") == "10-K":
+                latest_year = self._latest_10k_year(hit.chunk.get("ticker"))
+                if latest_year and hit.chunk.get("fiscal_year") == latest_year:
+                    score += 0.16
             hit.rerank_score = score
             reranked.append(hit)
         reranked.sort(key=lambda item: item.rerank_score or 0.0, reverse=True)
