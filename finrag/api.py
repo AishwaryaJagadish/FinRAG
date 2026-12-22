@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -46,11 +48,18 @@ def health() -> dict:
         "provider": provider_status(),
         "chunks": len(INDEX.chunks),
         "tickers": INDEX.indexed_tickers(),
+        "hosted": bool(os.getenv("RENDER")),
     }
 
 
 @app.post("/api/ingest")
 def ingest(request: IngestRequest) -> dict:
+    ticker = request.ticker.upper().strip()
+    if os.getenv("RENDER") and ticker not in INDEX.indexed_tickers():
+        raise HTTPException(
+            status_code=400,
+            detail="This public demo already has Apple and 3M loaded. Adding another company needs more memory than the free host has.",
+        )
     try:
         return ingest_ticker(
             request.ticker,

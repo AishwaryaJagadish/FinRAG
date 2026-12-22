@@ -23,6 +23,13 @@ async function refreshStatus() {
     ? `${health.provider.model} with filing tools`
     : "cited table search";
   statusEl.textContent = `${tickers} · ${health.chunks} passages · ${mode}`;
+  const ingestNote = document.getElementById("ingest-note");
+  if (health.hosted) {
+    if (ingestNote) {
+      ingestNote.textContent = "Apple and 3M are already loaded on this public demo.";
+    }
+    ingestForm.hidden = true;
+  }
   const latestByTicker = [];
   const seen = new Set();
   for (const item of index.filings || []) {
