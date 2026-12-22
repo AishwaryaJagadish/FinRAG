@@ -33,7 +33,9 @@ def ingest_ticker(
             )
     finally:
         client.close()
-    stats = rebuild_index() if rebuild else {"chunks": 0}
+    if not rebuild:
+        return {"downloaded": downloaded, "chunks": 0}
+    stats = _merge_downloaded(downloaded)
     return {"downloaded": downloaded, **stats}
 
 
@@ -58,6 +60,13 @@ def rebuild_index(mode: str = "finrag", name: str = "default") -> dict:
         else:
             chunks.extend(chunk_filing(html, meta))
         filings += 1
+    raw_tickers = {_chunk_value(chunk, "ticker") for chunk in chunks}
+    base = list(INDEX.chunks)
+    if not base and DEMO_CHUNKS.exists():
+        base = json.loads(DEMO_CHUNKS.read_text())
+    kept = [chunk for chunk in base if _chunk_value(chunk, "ticker") not in raw_tickers]
+    chunks = kept + chunks
+    filings = len({(_chunk_value(chunk, "ticker"), _chunk_value(chunk, "form"), _chunk_value(chunk, "report_date")) for chunk in chunks})
     index = HybridIndex()
     if chunks:
         index.build(chunks, mode=mode)
@@ -72,12 +81,41 @@ def rebuild_index(mode: str = "finrag", name: str = "default") -> dict:
     summary = {
         "filings": filings,
         "chunks": len(chunks),
-        "tables": sum(1 for chunk in chunks if chunk.chunk_type == "table"),
-        "tickers": sorted({chunk.ticker for chunk in chunks}),
+        "tables": sum(1 for chunk in chunks if _chunk_value(chunk, "chunk_type") == "table"),
+        "tickers": sorted({_chunk_value(chunk, "ticker") for chunk in chunks}),
         "mode": mode,
     }
     (INDEX_DIR / name / "summary.json").write_text(json.dumps(summary, indent=2))
     return summary
+
+
+def _merge_downloaded(downloaded: list[dict]) -> dict:
+    new_chunks = []
+    for item in downloaded:
+        path = Path(item["path"])
+        meta = load_filing_meta(path)
+        html = path.read_text(errors="ignore")
+        new_chunks.extend(chunk.to_dict() for chunk in chunk_filing(html, meta))
+    if not new_chunks:
+        raise RuntimeError("No filing text could be parsed from the download.")
+    new_tickers = {chunk["ticker"] for chunk in new_chunks}
+    kept = [chunk for chunk in INDEX.chunks if chunk.get("ticker") not in new_tickers]
+    merged = kept + new_chunks
+    INDEX.build(merged, mode="finrag")
+    INDEX.save("default")
+    summary = {
+        "filings": len({(chunk.get("ticker"), chunk.get("form"), chunk.get("report_date")) for chunk in merged}),
+        "chunks": len(merged),
+        "tables": sum(1 for chunk in merged if chunk.get("chunk_type") == "table"),
+        "tickers": sorted({chunk["ticker"] for chunk in merged}),
+        "mode": "finrag",
+    }
+    (INDEX_DIR / "default" / "summary.json").write_text(json.dumps(summary, indent=2))
+    return summary
+
+
+def _chunk_value(chunk, name: str):
+    return chunk.get(name) if isinstance(chunk, dict) else getattr(chunk, name)
 
 
 def load_default_index() -> bool:

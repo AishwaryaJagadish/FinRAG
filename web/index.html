@@ -17,17 +17,17 @@
     </header>
 
     <section class="pipeline" id="pipeline">
-      <div class="step"><span>1</span> EDGAR ingest</div>
-      <div class="step"><span>2</span> Table-aware chunks</div>
-      <div class="step"><span>3</span> Hybrid retrieve</div>
-      <div class="step"><span>4</span> Read tables</div>
-      <div class="step"><span>5</span> Cite pages</div>
+      <div class="step"><span>1</span> Download filings</div>
+      <div class="step"><span>2</span> Keep tables intact</div>
+      <div class="step"><span>3</span> Search the filing</div>
+      <div class="step"><span>4</span> Read the numbers</div>
+      <div class="step"><span>5</span> Cite the page</div>
     </section>
 
     <main class="layout">
       <aside class="panel">
         <h2>Index a company</h2>
-        <p class="muted">Pull recent 10-K and 10-Q filings from EDGAR, keep tables intact, and build the hybrid index.</p>
+        <p class="muted">Apple and 3M are already loaded. Add another ticker if you want more filings.</p>
         <form id="ingest-form">
           <label>
             Ticker
@@ -53,7 +53,7 @@
       <section class="panel chat">
         <h2>Ask a question</h2>
         <form id="ask-form">
-          <textarea id="question" rows="4" placeholder="How did Apple's services margin change over the last three years, and what did management say drove it?"></textarea>
+          <textarea id="question" rows="4" placeholder="How did Apple's services margin change over the last three years, and what did management say drove it?">How did Apple's services margin change over the last three years, and what did management say drove it?</textarea>
           <button type="submit">Get answer</button>
         </form>
         <div id="trace" class="trace"></div>

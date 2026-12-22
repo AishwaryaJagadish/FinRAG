@@ -10,6 +10,8 @@ FinRAG downloads the filing from EDGAR, keeps the tables intact, pulls the margi
 
 Live demo: https://finrag-zr06.onrender.com
 
+The demo already has Apple and 3M filings loaded. Ask a question there, or run it locally if you want the Llama agent.
+
 ![FinRAG answering the Apple services margin question](assets/finrag-ui.png)
 
 ## What it does
@@ -78,7 +80,7 @@ python -m finrag ingest AAPL
 python -m finrag serve
 ```
 
-Then open http://127.0.0.1:8000. The hosted demo is at https://finrag-zr06.onrender.com.
+Then open http://127.0.0.1:8000. The hosted demo is at https://finrag-zr06.onrender.com. That public copy answers from the indexed filings. The Llama tool-calling path is the local run.
 
 You can also ask from the terminal:
 

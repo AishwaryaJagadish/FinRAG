@@ -20,9 +20,9 @@ async function refreshStatus() {
   ]);
   const tickers = health.tickers.length ? health.tickers.join(", ") : "none yet";
   const mode = health.provider.agent
-    ? `${health.provider.provider}/${health.provider.model}`
-    : "filing search";
-  statusEl.textContent = `${health.chunks} chunks · ${index.tables || 0} tables · ${tickers} · ${mode}`;
+    ? `${health.provider.model} with filing tools`
+    : "cited table search";
+  statusEl.textContent = `${tickers} · ${health.chunks} passages · ${mode}`;
   const latestByTicker = [];
   const seen = new Set();
   for (const item of index.filings || []) {
@@ -36,8 +36,8 @@ async function refreshStatus() {
     .map(
       (item) => `
       <div class="filing">
-        <strong>${item.ticker} ${item.form}</strong>
-        <div class="muted">FY${item.fiscal_year || ""} · ${item.report_date || ""}</div>
+        <strong>${item.company || item.ticker} ${item.form}</strong>
+        <div class="muted">${item.ticker} · FY${item.fiscal_year || ""} · ${item.report_date || ""}</div>
       </div>`
     )
     .join("") || `<p class="muted">No filings indexed yet.</p>`;
@@ -74,7 +74,7 @@ ingestForm.addEventListener("submit", async (event) => {
     ingestLog.textContent = data.detail || "Ingest failed";
     return;
   }
-  ingestLog.textContent = `Indexed ${data.chunks} chunks from ${data.filings} filings (${data.tables} tables).`;
+  ingestLog.textContent = `Indexed ${data.chunks} passages from ${data.filings} filings, including ${data.tables} tables.`;
   await refreshStatus();
 });
 
@@ -104,7 +104,8 @@ askForm.addEventListener("submit", async (event) => {
     answerEl.innerHTML = renderAnswer(data.answer || "");
     const pipeline = data.pipeline || {};
     const provider = data.provider || {};
-    traceEl.textContent = `${provider.provider || "local"}/${provider.model || "extractive"} · ${pipeline.ticker || "Filing"} · ${pipeline.retrieved || 0} passages · ${pipeline.tables || 0} tables · pages ${(pipeline.pages || []).join(", ") || "n/a"}`;
+    const source = provider.agent ? provider.model : "cited search";
+    traceEl.textContent = `${pipeline.ticker || "Filing"} · ${source} · pages ${(pipeline.pages || []).join(", ") || "n/a"}`;
     stepsEl.innerHTML = (data.trace || [])
       .map(
         (item) => `
@@ -115,19 +116,26 @@ askForm.addEventListener("submit", async (event) => {
       )
       .join("");
     calcEl.innerHTML = (data.calculations || [])
-      .map((item) => `<p class="calc">Calc: ${escapeHtml(formatCalc(item))}</p>`)
+      .map((item) => `<p class="calc">${escapeHtml(formatCalc(item))}</p>`)
       .join("");
+    const seenCites = new Set();
     citationsEl.innerHTML = (data.citations || [])
-      .slice(0, 6)
+      .filter((item) => {
+        if (!item.label || seenCites.has(item.label)) return false;
+        seenCites.add(item.label);
+        return true;
+      })
+      .slice(0, 4)
       .map((item) => `<div class="chip">${escapeHtml(item.label)}</div>`)
       .join("");
     evidenceEl.innerHTML = (data.evidence || [])
+      .slice(0, 4)
       .map(
         (item) => `
         <div class="card">
           <div class="chip">${escapeHtml(item.label)}</div>
-          <div class="muted">${item.chunk_type || "text"} · <a href="${item.source_url}" target="_blank" rel="noreferrer">EDGAR</a></div>
-          <pre>${escapeHtml(item.text || "")}</pre>
+          <div class="muted">${item.chunk_type === "table" ? "Table" : "Filing text"} · <a href="${item.source_url}" target="_blank" rel="noreferrer">EDGAR</a></div>
+          ${renderEvidenceBody(item.text || "")}
         </div>`
       )
       .join("");
@@ -139,6 +147,7 @@ askForm.addEventListener("submit", async (event) => {
 document.querySelectorAll(".sample").forEach((button) => {
   button.addEventListener("click", () => {
     questionEl.value = button.dataset.q;
+    askForm.requestSubmit();
   });
 });
 
@@ -148,8 +157,34 @@ function renderAnswer(text) {
 
 function formatCalc(item) {
   const label = item.detail || item.expression || item.label || "calculation";
-  const result = typeof item.result === "object" ? JSON.stringify(item.result) : item.result;
-  return `${label} = ${result}`;
+  if (item.result && typeof item.result === "object") {
+    const years = Object.entries(item.result)
+      .sort(([left], [right]) => String(left).localeCompare(String(right)))
+      .map(([year, value]) => `FY${year} ${value}`)
+      .join(", ");
+    return `${label}: ${years}`;
+  }
+  return `${label} = ${item.result}`;
+}
+
+function renderEvidenceBody(text) {
+  const raw = String(text || "").trim();
+  const lines = raw.split(/\n/).map((line) => line.trim()).filter(Boolean);
+  const tableLines = lines.filter((line) => line.includes("|"));
+  if (tableLines.length >= 2 && tableLines.length >= Math.max(2, lines.length - 3)) {
+    const rows = tableLines
+      .filter((line) => !/^[-:| ]+$/.test(line.replace(/\|/g, "")))
+      .map((line) => line.replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim()));
+    if (rows.length >= 2) {
+      const [head, ...body] = rows;
+      return `<table class="filing-table"><thead><tr>${head
+        .map((cell) => `<th>${escapeHtml(cell)}</th>`)
+        .join("")}</tr></thead><tbody>${body
+        .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`)
+        .join("")}</tbody></table>`;
+    }
+  }
+  return `<pre>${escapeHtml(raw.slice(0, 900))}</pre>`;
 }
 
 function formatRate(value) {

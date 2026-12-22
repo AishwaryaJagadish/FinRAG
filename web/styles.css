@@ -150,8 +150,23 @@ button.ghost {
   font-size: 12px;
   max-height: 180px;
   overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  line-height: 1.45;
 }
+.filing-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 6px;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 12px;
+}
+.filing-table th, .filing-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 6px;
+  text-align: right;
+}
+.filing-table th:first-child, .filing-table td:first-child { text-align: left; }
+.filing-table th { color: var(--muted); font-weight: 600; }
 .log, .trace, .eval { font-size: 13px; color: var(--muted); }
 .agent-steps {
   list-style: none;
