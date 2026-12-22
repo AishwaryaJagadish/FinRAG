@@ -227,7 +227,9 @@ def html_to_blocks(html: str) -> list[Block]:
                 emit_text(_visible_text(child))
 
     walk(root)
-    return _merge_text_blocks(blocks)
+    blocks = _merge_text_blocks(blocks)
+    soup.decompose()
+    return blocks
 
 
 def _merge_text_blocks(blocks: list[Block]) -> list[Block]:

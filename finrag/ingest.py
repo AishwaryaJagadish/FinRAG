@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import json
 from pathlib import Path
 
@@ -96,11 +97,18 @@ def _merge_downloaded(downloaded: list[dict]) -> dict:
         meta = load_filing_meta(path)
         html = path.read_text(errors="ignore")
         new_chunks.extend(chunk.to_dict() for chunk in chunk_filing(html, meta))
+        del html
+        gc.collect()
     if not new_chunks:
         raise RuntimeError("No filing text could be parsed from the download.")
     new_tickers = {chunk["ticker"] for chunk in new_chunks}
     kept = [chunk for chunk in INDEX.chunks if chunk.get("ticker") not in new_tickers]
     merged = kept + new_chunks
+    INDEX.bm25 = None
+    INDEX.vectorizer = None
+    INDEX.svd = None
+    INDEX.dense = None
+    gc.collect()
     INDEX.build(merged, mode="finrag")
     INDEX.save("default")
     summary = {

@@ -21,16 +21,16 @@ async function refreshStatus() {
   const tickers = health.tickers.length ? health.tickers.join(", ") : "none yet";
   const mode = health.provider.agent
     ? `${health.provider.model} with filing tools`
-    : "cited table search";
+    : "cited filing search";
   statusEl.textContent = `${tickers} · ${health.chunks} passages · ${mode}`;
   const ingestNote = document.getElementById("ingest-note");
   if (health.hosted) {
     if (ingestNote) {
-      ingestNote.textContent = "Apple, 3M, and Microsoft are already loaded. Ask a question about any of them.";
+      ingestNote.textContent = "Apple, 3M, and Microsoft are already loaded. Add another ticker to download its latest 10-K from EDGAR.";
     }
     const ingestHeading = document.getElementById("ingest-heading");
-    if (ingestHeading) ingestHeading.textContent = "Loaded companies";
-    ingestForm.hidden = true;
+    if (ingestHeading) ingestHeading.textContent = "Index a company";
+    ingestForm.hidden = false;
   }
   const latestByTicker = [];
   const seen = new Set();
@@ -72,7 +72,7 @@ async function refreshEval() {
 ingestForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const ticker = document.getElementById("ticker").value.trim();
-  ingestLog.textContent = `Downloading ${ticker} filings from EDGAR…`;
+  ingestLog.textContent = `Downloading ${ticker} from EDGAR…`;
   const response = await fetch("/api/ingest", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

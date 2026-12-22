@@ -49,22 +49,29 @@ def health() -> dict:
         "chunks": len(INDEX.chunks),
         "tickers": INDEX.indexed_tickers(),
         "hosted": bool(os.getenv("RENDER")),
+        "can_ingest": True,
     }
 
 
 @app.post("/api/ingest")
 def ingest(request: IngestRequest) -> dict:
     ticker = request.ticker.upper().strip()
-    if os.getenv("RENDER") and ticker not in INDEX.indexed_tickers():
-        raise HTTPException(
-            status_code=400,
-            detail="This public demo already has Apple, 3M, and Microsoft loaded. Adding another company needs more memory than the free host has.",
-        )
+    forms = tuple(request.forms)
+    limit_per_form = request.limit_per_form
+    if os.getenv("RENDER"):
+        indexed = INDEX.indexed_tickers()
+        if ticker not in indexed and len(indexed) >= 5:
+            raise HTTPException(
+                status_code=400,
+                detail="This public demo can keep five companies at a time. Ask about one of the loaded companies, or try again after the demo reloads.",
+            )
+        forms = ("10-K",)
+        limit_per_form = 1
     try:
         return ingest_ticker(
             request.ticker,
-            forms=tuple(request.forms),
-            limit_per_form=request.limit_per_form,
+            forms=forms,
+            limit_per_form=limit_per_form,
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=str(exc)) from exc
