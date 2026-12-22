@@ -8,6 +8,8 @@ Example question:
 
 FinRAG downloads the filing from EDGAR, keeps the tables intact, pulls the margin row, does the subtraction, and cites the page.
 
+Live demo: https://finrag-zr06.onrender.com
+
 ![FinRAG answering the Apple services margin question](assets/finrag-ui.png)
 
 ## What it does
@@ -76,7 +78,7 @@ python -m finrag ingest AAPL
 python -m finrag serve
 ```
 
-Then open http://127.0.0.1:8000.
+Then open http://127.0.0.1:8000. The hosted demo is at https://finrag-zr06.onrender.com.
 
 You can also ask from the terminal:
 
