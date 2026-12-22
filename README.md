@@ -12,7 +12,7 @@ Live demo: https://finrag-zr06.onrender.com
 
 The demo already has Apple, 3M, and Microsoft filings loaded. Those three are the public demo set. The free host can take about a minute to wake up. Run it locally if you want to download another ticker or use the Llama agent.
 
-![FinRAG answering the Apple services margin question](assets/finrag-ui.png)
+![The public demo answering the Apple services margin question](assets/finrag-ui.png)
 
 ## What it does
 
