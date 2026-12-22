@@ -26,11 +26,11 @@ async function refreshStatus() {
   const ingestNote = document.getElementById("ingest-note");
   if (health.hosted) {
     if (ingestNote) {
-      ingestNote.textContent = "Apple, 3M, and Microsoft are already loaded. Add another ticker to download its latest 10-K from EDGAR.";
+      ingestNote.textContent = "Apple, 3M, and Microsoft are the companies loaded on this public demo. Ask a question about any of them.";
     }
     const ingestHeading = document.getElementById("ingest-heading");
-    if (ingestHeading) ingestHeading.textContent = "Index a company";
-    ingestForm.hidden = false;
+    if (ingestHeading) ingestHeading.textContent = "Loaded companies";
+    ingestForm.hidden = true;
   }
   const latestByTicker = [];
   const seen = new Set();
