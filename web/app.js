@@ -28,6 +28,8 @@ async function refreshStatus() {
     if (ingestNote) {
       ingestNote.textContent = "Apple and 3M are already loaded on this public demo.";
     }
+    const ingestHeading = document.getElementById("ingest-heading");
+    if (ingestHeading) ingestHeading.textContent = "Loaded companies";
     ingestForm.hidden = true;
   }
   const latestByTicker = [];
