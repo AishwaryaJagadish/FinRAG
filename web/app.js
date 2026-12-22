@@ -180,7 +180,7 @@ function renderEvidenceBody(text) {
   const raw = String(text || "").trim();
   const lines = raw.split(/\n/).map((line) => line.trim()).filter(Boolean);
   const tableLines = lines.filter((line) => line.includes("|"));
-  if (tableLines.length >= 2 && tableLines.length >= Math.max(2, lines.length - 3)) {
+  if (tableLines.length >= 2 && tableLines.length >= Math.ceil(lines.length * 0.6)) {
     const rows = tableLines
       .filter((line) => !/^[-:| ]+$/.test(line.replace(/\|/g, "")))
       .map((line) => line.replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim()));
