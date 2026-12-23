@@ -49,6 +49,7 @@ def answer_question(
     ticker: str | None = None,
     strategy: str = "hybrid_rerank",
     prefer_agent: bool = True,
+    allow_fallback: bool = True,
 ) -> dict[str, Any]:
     detected = ticker.upper() if ticker else _detect_ticker(question)
     status = provider_status()
@@ -56,41 +57,37 @@ def answer_question(
         try:
             result = _agent_answer(question, detected, strategy)
             result["provider"] = status
+            result["mode"] = "llm"
+            result["failed"] = False
             return result
         except Exception as exc:  # noqa: BLE001
-            hits = INDEX.search(question, ticker=detected, strategy=strategy, top_k=8)
-            grounded = _grounded_facts(question, hits, _candidate_labels(question))
-            draft = _compose_answer(question, grounded)
-            if draft:
-                trace = _public_trace(
-                    [
-                        {"step": 1, "kind": "plan", "title": "Plan the filing search", "detail": question},
-                        {"step": 2, "kind": "tool", "title": "search_filings", "detail": f"{len(hits)} passages"},
-                        {"step": 3, "kind": "answer", "title": "Write the cited answer", "detail": draft[:280]},
-                    ]
-                )
-                shown = _select_hits(hits)
+            if not allow_fallback:
                 return {
-                    "answer": draft,
-                    "citations": [_citation_payload(hit) for hit in shown],
-                    "evidence": [_evidence_payload(hit) for hit in shown],
-                    "calculations": [grounded["calculation"]] if grounded.get("calculation") else [],
+                    "answer": "",
+                    "citations": [],
+                    "evidence": [],
+                    "calculations": [],
                     "ticker": detected,
-                    "trace": trace,
-                    "mode": "agent",
-                    "provider": {**status, "note": str(exc)},
-                    "pipeline": _pipeline_payload(detected, shown, strategy, trace),
+                    "trace": [],
+                    "mode": "llm",
+                    "failed": True,
+                    "error": str(exc),
+                    "provider": status,
+                    "pipeline": _pipeline_payload(detected, [], strategy, []),
                 }
+            hits = INDEX.search(question, ticker=detected, strategy=strategy, top_k=8)
             local = _local_answer(question, detected, hits)
             local["provider"] = {**status, "fallback": str(exc)}
             local["pipeline"] = _pipeline_payload(detected, hits, strategy, local.get("trace") or [])
-            local["mode"] = "fallback"
+            local["mode"] = "no-LLM"
+            local["failed"] = False
             return local
     hits = INDEX.search(question, ticker=detected, strategy=strategy, top_k=8)
     result = _local_answer(question, detected, hits)
     result["provider"] = status
     result["pipeline"] = _pipeline_payload(detected, hits, strategy, result.get("trace") or [])
-    result["mode"] = "local"
+    result["mode"] = "no-LLM"
+    result["failed"] = False
     return result
 
 
@@ -203,83 +200,40 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
                 }
             )
     else:
-        answer = "I retrieved the filings but could not finish a cited answer."
+        answer = ""
 
-    grounded = _grounded_facts(question, hits, labels)
-    if grounded.get("calculation"):
-        calculations.append(grounded["calculation"])
-        _add_trace(
-            trace,
-            "tool",
-            "calculate",
-            f"{grounded['calculation'].get('detail')} = {grounded['calculation'].get('result')}",
-        )
-    messages.append(
-        {
-            "role": "user",
-            "content": (
-                "Write the final cited answer from these grounded tool results and the evidence. "
-                "Answer only the question. "
-                "If a yearly series is present, list each year and value first. "
-                "If a calculation is present, report that result next. "
-                "For margin changes, use percentage points. "
-                "Include management drivers only if the question asks for them. "
-                "Do not discuss missing calculations or unrelated metrics.\n\n"
-                f"Grounded facts:\n{json.dumps(grounded, indent=2)}"
-            ),
-        }
-    )
-    draft = _compose_answer(question, grounded)
-    rewritten = ""
-    if not draft:
+    if not answer:
         follow = chat(
             [
                 *messages,
                 {
                     "role": "user",
                     "content": (
-                        "Write a concise analyst answer from the grounded facts. "
-                        "Keep every year, figure, calculation, driver, and citation.\n\n"
-                        f"{answer}"
+                        "Write the final cited answer from the retrieved evidence and tool results. "
+                        "Answer only the question. Include a page-level citation for every figure. "
+                        "Do not invent numbers that are not in the evidence."
                     ),
                 },
             ]
         )
-        rewritten = (follow.get("content") or "").strip()
-    if draft:
-        answer = draft
-    elif rewritten and _answer_covers_facts(rewritten, grounded, question):
-        answer = rewritten
-    elif rewritten:
-        answer = rewritten
+        answer = (follow.get("content") or "").strip()
     if not answer:
-        answer = "I retrieved the filings but could not finish a cited answer."
+        raise RuntimeError("The model did not write a cited answer.")
 
     _add_trace(trace, "answer", "Write the cited answer", answer[:280])
     public_trace = _public_trace(trace)
     shown = _select_hits(hits)
-    public_calcs = []
-    if grounded.get("series"):
-        public_calcs.append(
-            {
-                "label": "read_table",
-                "detail": grounded["series"].get("label"),
-                "result": grounded["series"].get("by_year"),
-                "citation": grounded["series"].get("citation"),
-            }
-        )
-    if grounded.get("calculation"):
-        public_calcs.append(grounded["calculation"])
     return {
         "answer": answer,
         "citations": [_citation_payload(hit) for hit in shown],
         "evidence": [_evidence_payload(hit) for hit in shown],
-        "calculations": public_calcs or calculations,
+        "calculations": calculations,
         "ticker": ticker,
         "plan": plan,
         "trace": public_trace,
-        "mode": "agent",
+        "mode": "llm",
         "pipeline": _pipeline_payload(ticker, shown, strategy, public_trace),
+        "retrieved_pages": sorted({hit.chunk.get("page") for hit in hits if hit.chunk.get("page")}),
     }
 
 
