@@ -234,6 +234,12 @@ button.sample:hover, button.sample.active {
   box-shadow: var(--sink), 0 10px 20px rgba(56, 40, 18, 0.05);
 }
 .answer.empty { color: var(--muted); }
+.answer-mode {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 13px;
+}
 .answer.loading {
   color: var(--muted);
   background:

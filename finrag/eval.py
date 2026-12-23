@@ -396,7 +396,7 @@ def run_demo_eval() -> dict:
         "finrag_retrieval": _rate(results, "finrag_retrieval_hit"),
         "finrag": _rate(results, "finrag_hit"),
         "note": (
-            "A hit means every gold figure from the loaded filing appears in the output. "
+            "No-LLM demo check, 12 questions. A hit means every gold figure from the loaded filing appears in the output. "
             "Keyword scores retrieved passages. FinRAG scores the cited answer."
         ),
         "results": results,

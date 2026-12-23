@@ -89,7 +89,7 @@ async function refreshEval() {
       <div class="score"><strong>${formatRate(data.finrag_retrieval)}</strong>Hybrid</div>
       <div class="score"><strong>${formatRate(data.finrag)}</strong>FinRAG</div>
     </div>
-    <p>Checked on ${data.n} questions from the ${data.company || "loaded"} filings. A hit means the filing figure shows up in the result.</p>
+    <p>No-LLM demo check, 12 questions, from the ${data.company || "loaded"} filings. A hit means every gold figure shows up in the result.</p>
   `;
 }
 
@@ -119,12 +119,15 @@ askForm.addEventListener("submit", async (event) => {
   setPipeline(1);
   answerEl.classList.remove("empty");
   answerEl.classList.add("loading");
-  answerEl.textContent = "Looking through the filings…";
-  evidenceEl.innerHTML = `<div class="empty-card">Pulling the table and the page citation…</div>`;
+  answerEl.textContent = "Give me a moment. I’m finding the filing, reading the table, and checking the page number.";
+  evidenceEl.innerHTML = `<div class="empty-card">I’ll put the table and the cited page here as soon as the answer is ready.</div>`;
   calcEl.innerHTML = "";
   citationsEl.innerHTML = "";
   traceEl.textContent = "";
   stepsEl.innerHTML = "";
+  const modeEl = document.getElementById("answer-mode");
+  modeEl.hidden = true;
+  modeEl.textContent = "";
   askButton.disabled = true;
   markSample(question);
   try {
@@ -142,7 +145,21 @@ askForm.addEventListener("submit", async (event) => {
       return;
     }
     answerEl.classList.remove("loading");
-    answerEl.innerHTML = renderAnswer(data.answer || "");
+    answerEl.innerHTML = renderAnswer(data.answer || data.error || "The answer did not come back.");
+    const modeEl = document.getElementById("answer-mode");
+    if (data.failed) {
+      modeEl.hidden = false;
+      modeEl.textContent = "The LLM call failed, so this is not an LLM answer.";
+    } else if (data.mode === "llm") {
+      modeEl.hidden = false;
+      modeEl.textContent = "This answer came from the LLM.";
+    } else {
+      modeEl.hidden = false;
+      modeEl.textContent = "This answer came from the no-LLM mode.";
+    }
+    if (data.citation_flag) {
+      modeEl.textContent += ` ${data.citation_flag}`;
+    }
     const pipeline = data.pipeline || {};
     const pages = (pipeline.pages || []).join(", ") || "n/a";
     traceEl.textContent = `${pipeline.ticker || "Filing"} · pages ${pages}`;
