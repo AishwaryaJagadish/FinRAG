@@ -1,10 +1,12 @@
 from finrag.agent import (
+    _citation_check,
     _clean_driver,
     _compose_answer,
     _parse_json,
     _public_trace,
     _read_table,
     _row_choice_score,
+    _select_hits,
     _series_sentence,
     answer_question,
 )
@@ -273,6 +275,24 @@ def test_question_rules_can_be_turned_on(monkeypatch):
     assert "property plant and equipment" in retrieve_mod.expand_query("3M FY2018 net PPNE")
     assert "services" in agent_mod._candidate_labels("How did Apple's services margin change?")
     assert any("property, plant and equipment" in label for label in agent_mod._candidate_labels("net PPNE"))
+
+
+def test_first_source_is_the_page_the_answer_cites():
+    first = Hit(
+        chunk={"id": "a", "ticker": "AAPL", "form": "10-K", "fiscal_year": 2026, "section": "Item 8", "page": 31, "chunk_type": "table", "text": "Net sales"},
+        score=1.0,
+    )
+    cited = Hit(
+        chunk={"id": "b", "ticker": "AAPL", "form": "10-K", "fiscal_year": 2026, "section": "Item 7", "page": 26, "chunk_type": "table", "text": "Services margin"},
+        score=0.5,
+    )
+    shown = _select_hits([first, cited], answer="Services margin was 76.20% [AAPL 10-K FY2026 Item 7 p.26].")
+    assert shown[0].chunk["page"] == 26
+    check = _citation_check("Services margin was 76.20% [AAPL 10-K FY2026 Item 7 p.26].", [first, cited])
+    assert check["ok"] is True
+    flagged = _citation_check("The figure is on p.99.", [first, cited])
+    assert flagged["ok"] is False
+    assert "p.99" in flagged["flag"]
 
 
 def test_compose_answer_stays_available_for_no_llm():

@@ -223,7 +223,8 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
 
     _add_trace(trace, "answer", "Write the cited answer", answer[:280])
     public_trace = _public_trace(trace)
-    shown = _select_hits(hits)
+    shown = _select_hits(hits, answer=answer)
+    citation_check = _citation_check(answer, hits)
     return {
         "answer": answer,
         "citations": [_citation_payload(hit) for hit in shown],
@@ -234,7 +235,10 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
         "trace": public_trace,
         "mode": "llm",
         "pipeline": _pipeline_payload(ticker, shown, strategy, public_trace),
-        "retrieved_pages": sorted({hit.chunk.get("page") for hit in hits if hit.chunk.get("page")}),
+        "retrieved_pages": citation_check["retrieved_pages"],
+        "cited_pages": citation_check["cited_pages"],
+        "citation_ok": citation_check["ok"],
+        "citation_flag": citation_check["flag"],
     }
 
 
@@ -595,14 +599,20 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
             else "No indexed filings matched this question. Ingest a ticker first."
         )
 
-    shown = _select_hits(hits)
+    answer = " ".join(answer_parts)
+    shown = _select_hits(hits, answer=answer)
+    citation_check = _citation_check(answer, hits)
     return {
-        "answer": " ".join(answer_parts),
+        "answer": answer,
         "citations": [_citation_payload(hit) for hit in shown],
         "evidence": [_evidence_payload(hit) for hit in shown],
         "calculations": calculations,
         "ticker": ticker,
         "extracted": extracted,
+        "retrieved_pages": citation_check["retrieved_pages"],
+        "cited_pages": citation_check["cited_pages"],
+        "citation_ok": citation_check["ok"],
+        "citation_flag": citation_check["flag"],
         "trace": [
             {"step": 1, "kind": "retrieve", "title": "Searched the filings", "detail": f"{len(hits)} passages"},
             {"step": 2, "kind": "answer", "title": "Wrote the answer", "detail": "Used the table values and the calculator"},
@@ -779,10 +789,38 @@ def _series_sentence(label: str, series: dict[str, float], years: list[str], cit
     return f"{label} {verb} {body}.{cite}".replace("..", ".")
 
 
-def _select_hits(hits: list[Hit], limit: int = 4) -> list[Hit]:
+def _cited_pages(answer: str) -> list[int]:
+    pages = []
+    for match in re.finditer(r"\bp(?:age)?\.?\s*(\d{1,3})\b", answer or "", flags=re.I):
+        page = int(match.group(1))
+        if page not in pages:
+            pages.append(page)
+    return pages
+
+
+def _citation_check(answer: str, hits: list[Hit]) -> dict[str, Any]:
+    retrieved = sorted({int(hit.chunk["page"]) for hit in hits if hit.chunk.get("page")})
+    cited = _cited_pages(answer)
+    missing = [page for page in cited if page not in retrieved]
+    flag = ""
+    if cited and missing:
+        flag = "Cited page was not in the retrieved evidence: " + ", ".join(f"p.{page}" for page in missing)
+    elif not cited:
+        flag = "The answer did not cite a page."
+    return {
+        "retrieved_pages": retrieved,
+        "cited_pages": cited,
+        "ok": bool(cited) and not missing,
+        "flag": flag,
+    }
+
+
+def _select_hits(hits: list[Hit], limit: int = 4, answer: str = "") -> list[Hit]:
+    cited = set(_cited_pages(answer))
+    ordered = sorted(hits, key=lambda hit: (0 if hit.chunk.get("page") in cited else 1))
     chosen: list[Hit] = []
     seen: set[tuple[str, str]] = set()
-    for hit in hits:
+    for hit in ordered:
         key = (hit.citation(), hit.chunk.get("chunk_type") or "text")
         if key in seen:
             continue
