@@ -78,6 +78,8 @@ def rebuild_index(mode: str = "finrag", name: str = "default") -> dict:
             INDEX.vectorizer = index.vectorizer
             INDEX.svd = index.svd
             INDEX.dense = index.dense
+            INDEX.chroma = index.chroma
+            INDEX.index_name = index.index_name
             INDEX.mode = index.mode
     summary = {
         "filings": filings,
@@ -108,6 +110,7 @@ def _merge_downloaded(downloaded: list[dict]) -> dict:
     INDEX.vectorizer = None
     INDEX.svd = None
     INDEX.dense = None
+    INDEX.chroma = None
     gc.collect()
     INDEX.build(merged, mode="finrag")
     INDEX.save("default")
