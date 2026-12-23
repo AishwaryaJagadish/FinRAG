@@ -4,6 +4,7 @@ import json
 import re
 from typing import Any
 
+from finrag.config import QUESTION_RULES
 from finrag.edgar import EdgarClient
 from finrag.llm import chat, provider_status
 from finrag.retrieve import INDEX, Hit
@@ -116,7 +117,7 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
         )
 
     labels = [str(label) for label in (plan.get("table_labels") or []) if str(label).strip()]
-    if "margin" in question.lower() and "services" in question.lower():
+    if QUESTION_RULES and "margin" in question.lower() and "services" in question.lower():
         labels = ["services"]
     if labels:
         extracted = _read_table(labels, hits, prefer_percent="margin" in question.lower(), question=question)
@@ -247,7 +248,7 @@ def _grounded_facts(question: str, hits: list[Hit], labels: list[str]) -> dict[s
     if not extracted or len(extracted.get("by_year") or {}) < 2:
         return facts
     series = dict(extracted["by_year"])
-    if any(word in question.lower() for word in ("capital expenditure", "capex")):
+    if QUESTION_RULES and any(word in question.lower() for word in ("capital expenditure", "capex")):
         series = {year: abs(value) for year, value in series.items()}
     years = sorted(series)
     if "three years" in question.lower() and len(years) > 3:
@@ -327,7 +328,7 @@ def _compose_answer(question: str, grounded: dict[str, Any]) -> str:
     label = (grounded.get("series") or {}).get("label") or "Figure"
     if not series:
         return ""
-    if any(word in question.lower() for word in ("capital expenditure", "capex")):
+    if QUESTION_RULES and any(word in question.lower() for word in ("capital expenditure", "capex")):
         series = {year: abs(value) for year, value in series.items()}
         label = "Purchases of property, plant and equipment"
     if "margin" in question.lower() and "margin" not in label.lower():
@@ -531,7 +532,7 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
     if extracted:
         series = dict(extracted["series"])
         citation = extracted["citation"]
-        if any(word in lowered for word in ("capital expenditure", "capex")):
+        if QUESTION_RULES and any(word in lowered for word in ("capital expenditure", "capex")):
             series = {year: abs(value) for year, value in series.items()}
         if "billion" in lowered and series and max(abs(value) for value in series.values()) > 100:
             series = {year: value / 1000 for year, value in series.items()}
@@ -615,7 +616,7 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
     table_hits = sorted(table_hits, key=lambda hit: (hit.chunk.get("form") != "10-K", -(hit.chunk.get("fiscal_year") or 0)))
     wants_margin = "margin" in question.lower()
     preferred_labels = labels
-    if wants_margin:
+    if QUESTION_RULES and wants_margin:
         if "services" in question.lower():
             preferred_labels = ["services"]
         elif "operating" in question.lower():
@@ -698,6 +699,8 @@ def _row_choice_score(label: str, text: str, hit: Hit, labels: list[str], questi
 
 
 def _candidate_labels(question: str) -> list[str]:
+    if not QUESTION_RULES:
+        return []
     lowered = question.lower()
     labels = []
     mapping = {
@@ -751,8 +754,11 @@ def _driver_sentences(hits: list[Hit]) -> list[str]:
             if any(word in cleaned.lower() for word in keywords) and 40 <= len(cleaned) <= 420:
                 seen.add(key)
                 sentences.append(f"{cleaned} [{hit.citation()}]")
-    services = [item for item in sentences if "service" in item.lower()]
-    chosen = services or sentences
+    if QUESTION_RULES:
+        services = [item for item in sentences if "service" in item.lower()]
+        chosen = services or sentences
+    else:
+        chosen = sentences
     chosen.sort(key=lambda item: max([int(year) for year in re.findall(r"FY(20\d{2})", item)] or [0]), reverse=True)
     return chosen
 

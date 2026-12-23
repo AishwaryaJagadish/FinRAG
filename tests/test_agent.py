@@ -253,6 +253,28 @@ def test_no_llm_mode_is_labeled(monkeypatch):
     assert result["answer"]
 
 
+def test_question_rules_are_off_by_default():
+    from finrag.agent import _candidate_labels
+    from finrag.retrieve import expand_query
+
+    assert expand_query("What is the quick ratio?") == "What is the quick ratio?"
+    assert expand_query("3M FY2018 net PPNE") == "3M FY2018 net PPNE"
+    assert _candidate_labels("How did Apple's services margin change?") == []
+    assert _candidate_labels("What is the year end FY2018 net PPNE for 3M?") == []
+
+
+def test_question_rules_can_be_turned_on(monkeypatch):
+    import finrag.agent as agent_mod
+    import finrag.retrieve as retrieve_mod
+
+    monkeypatch.setattr(retrieve_mod, "QUESTION_RULES", True)
+    monkeypatch.setattr(agent_mod, "QUESTION_RULES", True)
+    assert "inventories" in retrieve_mod.expand_query("What is the quick ratio?")
+    assert "property plant and equipment" in retrieve_mod.expand_query("3M FY2018 net PPNE")
+    assert "services" in agent_mod._candidate_labels("How did Apple's services margin change?")
+    assert any("property, plant and equipment" in label for label in agent_mod._candidate_labels("net PPNE"))
+
+
 def test_compose_answer_stays_available_for_no_llm():
     text = _compose_answer(
         "How did Apple's services margin change over the last three years?",

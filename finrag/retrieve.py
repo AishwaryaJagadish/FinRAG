@@ -12,7 +12,7 @@ from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.preprocessing import normalize
 
-from finrag.config import INDEX_DIR, TOP_K_RERANK, TOP_K_RETRIEVE
+from finrag.config import INDEX_DIR, QUESTION_RULES, TOP_K_RERANK, TOP_K_RETRIEVE
 from finrag.parse import Chunk
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9$%.\-]+")
@@ -44,6 +44,8 @@ QUERY_EXPANSIONS = {
 
 
 def expand_query(query: str) -> str:
+    if not QUESTION_RULES:
+        return query
     lowered = query.lower()
     extras = [expansion for key, expansion in QUERY_EXPANSIONS.items() if key in lowered]
     if extras:

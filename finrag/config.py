@@ -35,6 +35,7 @@ OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip(
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1")
 
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "tfidf")
+QUESTION_RULES = os.getenv("FINRAG_QUESTION_RULES", "").strip().lower() in {"1", "true", "yes", "on"}
 TOP_K_RETRIEVE = 40
 TOP_K_RERANK = 8
 CHUNK_TARGET_CHARS = 1400
