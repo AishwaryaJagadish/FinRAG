@@ -82,7 +82,9 @@ class HybridIndex:
         self.index_name = "default"
         self.mode = "finrag"
 
-    def build(self, chunks: list[Chunk] | list[dict], mode: str = "finrag") -> None:
+    def build(self, chunks: list[Chunk] | list[dict], mode: str = "finrag", name: str | None = None) -> None:
+        if name:
+            self.index_name = name
         self.mode = mode
         self.chunks = [chunk.to_dict() if isinstance(chunk, Chunk) else chunk for chunk in chunks]
         corpus = [self._search_text(chunk) for chunk in self.chunks]
@@ -312,7 +314,7 @@ class HybridIndex:
         path = INDEX_DIR / self.index_name / "chroma"
         path.mkdir(parents=True, exist_ok=True)
         client = chroma_client(str(path))
-        name = "chunks"
+        name = f"chunks_{self.index_name}"
         try:
             client.delete_collection(name)
         except Exception:  # noqa: BLE001
@@ -336,7 +338,7 @@ class HybridIndex:
             return
         try:
             client = chroma_client(str(path))
-            self.chroma = client.get_collection("chunks")
+            self.chroma = client.get_collection(f"chunks_{self.index_name}")
             if self.chroma.count() != len(self.chunks):
                 self._build_embeddings()
         except Exception:  # noqa: BLE001
@@ -346,7 +348,14 @@ class HybridIndex:
         if self.chroma is None:
             return []
         allowed = set(candidate_ids)
-        result = self.chroma.query(query_embeddings=embed_texts([query]), n_results=min(TOP_K_RETRIEVE * 2, max(1, self.chroma.count())))
+        try:
+            count = self.chroma.count()
+        except Exception:  # noqa: BLE001
+            self._load_embeddings()
+            if self.chroma is None:
+                return []
+            count = self.chroma.count()
+        result = self.chroma.query(query_embeddings=embed_texts([query]), n_results=min(TOP_K_RETRIEVE * 2, max(1, count)))
         ranked = []
         for chroma_id in (result.get("ids") or [[]])[0]:
             try:
