@@ -30,8 +30,9 @@ def main() -> None:
     serve.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
 
     evaluate = sub.add_parser("eval", help="Run a FinanceBench comparison")
-    evaluate.add_argument("--limit", type=int, default=8)
+    evaluate.add_argument("--limit", type=int, default=10)
     evaluate.add_argument("--company", default="")
+    evaluate.add_argument("--seed", type=int, default=13)
     evaluate.add_argument("--demo", action="store_true", help="Score the loaded demo filings")
 
     args = parser.parse_args()
@@ -49,7 +50,7 @@ def main() -> None:
         if args.demo:
             print(json.dumps(run_demo_eval(), indent=2))
         else:
-            print(json.dumps(run_eval(limit=args.limit, company=args.company or None), indent=2))
+            print(json.dumps(run_eval(limit=args.limit, company=args.company or None, seed=args.seed), indent=2))
 
 
 if __name__ == "__main__":
