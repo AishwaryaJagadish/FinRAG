@@ -129,7 +129,9 @@ The first run scored retrieval by looking for the gold number in the chunks. The
 
 Amcor’s 8-K question and MGM’s earnings-release question are document not supported. Both still count in the score out of 10. On this rerun, 18 of 49 Ollama prompts were longer than the previous 2048-token default. The longest prompt was 5,695 tokens. None were cut off at 16384.
 
-This is a 10-question sample, not a FinanceBench score. I did not tune the system on these questions. The sample CSV is in `data/demo/financebench_sample.csv`.
+The automatic scorer had a false positive on American Express and a false negative on MGM. Manual grades are used for the 10 FinRAG answers. The sample CSV is in `data/demo/financebench_sample.csv`, with blank `manual_grade` and `manual_reason` columns.
+
+This is a 10-question sample, not a FinanceBench score. I did not tune the system on these questions.
 
 ## Known limitations
 
@@ -137,6 +139,8 @@ This is a 10-question sample, not a FinanceBench score. I did not tune the syste
 - Question-specific rules are off unless `FINRAG_QUESTION_RULES` is set. The public demo sets that flag so the 12-question no-LLM check can use those rules. Local runs leave them off by default. Those rules are `QUERY_EXPANSIONS` (including services margin, PPNE, and quick ratio), the `_candidate_labels` map, the services-margin table label override, the capex sign flip, and the services-only driver filter.
 - `bge-small-en-v1.5` cuts off at 512 tokens. On the local eval index, 509 of 17,519 chunks were longer than that, all of them tables. The longest chunk was 2,147 tokens.
 - Two questions in the 10-question sample point at an 8-K or an earnings release. Those rows are reported as document not supported. FinRAG still downloads 10-K and 10-Q filings, and the score is still out of all 10.
+- The evidence match is too loose. Amcor counts as a retrieval hit even though its 8-K was never downloaded.
+- Llama sometimes writes a tool call as plain text. That happened on the Kraft Heinz question.
 - Local Ollama calls now set `num_ctx` to 16384. Prompt token counts are logged. On the seed-13 rerun, 18 of 49 prompts would have been cut off at the previous 2048 default.
 - Citation checks flagged 6 of the 10 FinRAG answers, mostly because the model did not cite a page.
 - The free host can take about a minute to wake up.

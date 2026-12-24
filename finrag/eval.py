@@ -380,6 +380,8 @@ def run_eval(limit: int = 10, company: str | None = None, seed: int = SAMPLE_SEE
                     "answer": answer,
                     "citation_ok": item["citation_ok"] if system == "finrag" else "",
                     "citation_flag": item["citation_flag"] if system == "finrag" else "",
+                    "manual_grade": "",
+                    "manual_reason": "",
                 }
             )
 
