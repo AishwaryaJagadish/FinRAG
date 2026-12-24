@@ -13,6 +13,7 @@ data/eval/
 !data/demo/chunks.json
 !data/demo/questions.json
 !data/demo/eval.json
+!data/demo/financebench_sample.csv
 *.npy
 .pytest_cache/
 .github/*.png

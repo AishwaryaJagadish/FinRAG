@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import httpx
+import tiktoken
 
 from finrag.config import (
     OLLAMA_BASE_URL,
     OLLAMA_MODEL,
+    OLLAMA_NUM_CTX,
+    OLLAMA_PREVIOUS_NUM_CTX,
     OPENAI_API_KEY,
     OPENAI_BASE_URL,
     OPENAI_MODEL,
 )
+
+logger = logging.getLogger("finrag.llm")
+_PROMPT_LOG: list[dict[str, Any]] = []
+_TOKENIZER = None
 
 
 def provider_status() -> dict[str, Any]:
@@ -42,6 +50,74 @@ def _ollama_model() -> str | None:
         if name == OLLAMA_MODEL or name.startswith(f"{OLLAMA_MODEL}:") or wanted in name:
             return name
     return models[0]
+
+
+def reset_prompt_log() -> None:
+    _PROMPT_LOG.clear()
+
+
+def prompt_log() -> list[dict[str, Any]]:
+    return list(_PROMPT_LOG)
+
+
+def prompt_cutoff_report() -> dict[str, Any]:
+    earlier = [row for row in _PROMPT_LOG if row.get("cut_off_at_previous_ctx")]
+    current = [row for row in _PROMPT_LOG if row.get("cut_off_at_num_ctx")]
+    return {
+        "n_prompts": len(_PROMPT_LOG),
+        "num_ctx": OLLAMA_NUM_CTX,
+        "previous_num_ctx": OLLAMA_PREVIOUS_NUM_CTX,
+        "cut_off_at_previous_ctx": len(earlier),
+        "cut_off_at_num_ctx": len(current),
+        "max_prompt_tokens": max((row["prompt_tokens"] for row in _PROMPT_LOG), default=0),
+        "prompts": list(_PROMPT_LOG),
+    }
+
+
+def _tokenizer():
+    global _TOKENIZER
+    if _TOKENIZER is None:
+        _TOKENIZER = tiktoken.get_encoding("cl100k_base")
+    return _TOKENIZER
+
+
+def _count_prompt_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> int:
+    parts = []
+    for message in messages:
+        parts.append(str(message.get("role") or ""))
+        parts.append(str(message.get("content") or ""))
+        if message.get("tool_calls"):
+            parts.append(json.dumps(message["tool_calls"]))
+    if tools:
+        parts.append(json.dumps(tools))
+    return len(_tokenizer().encode("\n".join(parts)))
+
+
+def _record_prompt(prompt_tokens: int, reported_tokens: int | None = None) -> dict[str, Any]:
+    used = reported_tokens if reported_tokens is not None else prompt_tokens
+    row = {
+        "prompt_tokens": prompt_tokens,
+        "reported_tokens": reported_tokens,
+        "num_ctx": OLLAMA_NUM_CTX,
+        "cut_off_at_previous_ctx": prompt_tokens > OLLAMA_PREVIOUS_NUM_CTX,
+        "cut_off_at_num_ctx": used >= OLLAMA_NUM_CTX or prompt_tokens > OLLAMA_NUM_CTX,
+    }
+    _PROMPT_LOG.append(row)
+    logger.info(
+        "Ollama prompt tokens=%s reported=%s num_ctx=%s previous_ctx=%s cut_off_previously=%s",
+        prompt_tokens,
+        reported_tokens,
+        OLLAMA_NUM_CTX,
+        OLLAMA_PREVIOUS_NUM_CTX,
+        row["cut_off_at_previous_ctx"],
+    )
+    print(
+        f"Ollama prompt tokens: {prompt_tokens}"
+        + (f" (reported {reported_tokens})" if reported_tokens is not None else "")
+        + f"; num_ctx={OLLAMA_NUM_CTX}"
+        + ("; would have been cut off at the previous 2048 context" if row["cut_off_at_previous_ctx"] else "")
+    )
+    return row
 
 
 def chat(
@@ -88,20 +164,24 @@ def _ollama_chat(
     json_mode: bool,
     model: str,
 ) -> dict[str, Any]:
+    converted = _ollama_messages(messages)
+    prompt_tokens = _count_prompt_tokens(converted, tools)
     payload: dict[str, Any] = {
         "model": model,
-        "messages": _ollama_messages(messages),
+        "messages": converted,
         "stream": False,
-        "options": {"temperature": 0.1},
+        "options": {"temperature": 0.1, "num_ctx": OLLAMA_NUM_CTX},
     }
     if tools:
         payload["tools"] = tools
     if json_mode:
         payload["format"] = "json"
-    response = httpx.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload, timeout=240.0)
+    response = httpx.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload, timeout=600.0)
     if response.status_code >= 400:
         raise RuntimeError(f"Ollama chat failed ({response.status_code}): {response.text[:500]}")
-    message = response.json().get("message", {})
+    body = response.json()
+    _record_prompt(prompt_tokens, body.get("prompt_eval_count"))
+    message = body.get("message", {})
     tool_calls = []
     for index, call in enumerate(message.get("tool_calls") or []):
         function = call.get("function", {})

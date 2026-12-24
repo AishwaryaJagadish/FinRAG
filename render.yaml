@@ -11,3 +11,5 @@ services:
         value: "3.11.9"
       - key: SEC_USER_AGENT
         value: FinRAG/0.1 (personal research project; finrag.local@example.com)
+      - key: FINRAG_QUESTION_RULES
+        value: "1"

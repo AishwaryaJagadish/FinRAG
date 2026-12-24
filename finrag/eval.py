@@ -9,10 +9,16 @@ from pathlib import Path
 import httpx
 
 from finrag.agent import answer_question
-from finrag.config import DEMO_EVAL, DEMO_QUESTIONS, EVAL_DIR, SEC_USER_AGENT
+from finrag.config import DEMO_CHUNKS, DEMO_EVAL, DEMO_QUESTIONS, EVAL_DIR, ROOT, SEC_USER_AGENT
 from finrag.ingest import ingest_ticker, load_default_index, rebuild_index
-from finrag.llm import chat, provider_status
+from finrag.llm import chat, prompt_cutoff_report, provider_status, reset_prompt_log
 from finrag.retrieve import INDEX, HybridIndex
+
+SAMPLE_CSV = ROOT / "data" / "demo" / "financebench_sample.csv"
+NUMBER_RE = re.compile(
+    r"(?P<paren>\()?\s*(?P<sign>[-−])?\s*\$?\s*(?P<sign2>[-−])?\s*"
+    r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<close>\))?"
+)
 
 QUESTIONS_URL = "https://raw.githubusercontent.com/patronus-ai/financebench/main/data/financebench_open_source.jsonl"
 DOCS_URL = "https://raw.githubusercontent.com/patronus-ai/financebench/main/data/financebench_document_information.jsonl"
@@ -92,33 +98,99 @@ def latest_results() -> dict | None:
     return None
 
 
-def _gold_numbers(answer: str) -> list[float]:
+def _is_year(value: float) -> bool:
+    return float(value).is_integer() and 1900 <= abs(value) <= 2100
+
+
+def _extract_numbers(text: str) -> list[float]:
     values = []
-    for match in re.findall(r"-?\d[\d,]*(?:\.\d+)?", answer.replace("$", "")):
+    cleaned = (text or "").replace("−", "-")
+    for match in NUMBER_RE.finditer(cleaned):
         try:
-            values.append(float(match.replace(",", "")))
+            number = float(match.group("num").replace(",", ""))
         except ValueError:
             continue
+        negative = bool(match.group("sign") or match.group("sign2") or (match.group("paren") and match.group("close")))
+        values.append(-number if negative else number)
     return values
 
 
-def _number_variants(value: float) -> set[str]:
-    variants = {f"{value:.2f}", f"{value:.1f}".rstrip("0").rstrip("."), str(value)}
-    if abs(value) >= 10:
-        variants.add(str(int(round(value))))
-    if abs(value) < 100:
-        variants.add(str(int(round(value * 1000))))
-        variants.add(f"{value * 1000:.0f}")
-    return {item for item in variants if item}
+def _gold_numbers(answer: str) -> list[float]:
+    return [value for value in _extract_numbers(answer) if not _is_year(value)]
+
+
+def _numbers_close(gold: float, found: float) -> bool:
+    if gold == found:
+        return True
+    delta = abs(gold - found)
+    if delta <= 0.05:
+        return True
+    if abs(gold) >= 10 and delta <= 0.5:
+        return True
+    scale = max(abs(gold), abs(found), 1e-9)
+    return delta / scale <= 0.01
 
 
 def _contains_gold(text: str, answer: str) -> bool:
+    gold_norm = _normalize_text(answer)
+    text_norm = _normalize_text(text)
+    if gold_norm and gold_norm == text_norm:
+        return True
+    if gold_norm and re.search(rf"(?<![a-z0-9]){re.escape(gold_norm)}(?![a-z0-9])", text_norm):
+        return True
     gold = _gold_numbers(answer)
-    haystack = text.replace(",", "")
     if gold:
-        return all(any(variant in haystack for variant in _number_variants(value)) for value in gold)
-    tokens = [token for token in re.findall(r"[A-Za-z]{5,}", answer.lower())[:6]]
-    return bool(tokens) and sum(token in text.lower() for token in tokens) >= max(2, (len(tokens) + 1) // 2)
+        found = [value for value in _extract_numbers(text) if not _is_year(value)]
+        return all(any(_numbers_close(value, candidate) for candidate in found) for value in gold)
+    tokens = [token for token in re.findall(r"[A-Za-z]{5,}", answer.lower())]
+    if not tokens:
+        short = [token for token in re.findall(r"[A-Za-z]{2,}", answer.lower())]
+        return bool(short) and all(token in text_norm for token in short)
+    return sum(token in text.lower() for token in tokens) >= max(2, (len(tokens) + 1) // 2)
+
+
+def _normalize_text(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").lower()).strip()
+
+
+def _evidence_texts(row: dict) -> list[str]:
+    texts = []
+    for item in row.get("evidence") or []:
+        if isinstance(item, dict):
+            snippet = item.get("evidence_text") or ""
+        else:
+            snippet = str(item)
+        if snippet.strip():
+            texts.append(snippet)
+    return texts
+
+
+def _retrieval_matches_evidence(retrieved: str, evidence_texts: list[str]) -> bool:
+    retrieved_norm = _normalize_text(retrieved)
+    if not retrieved_norm or not evidence_texts:
+        return False
+    retrieved_tokens = set(re.findall(r"[a-z0-9]{4,}", retrieved_norm))
+    for evidence in evidence_texts:
+        evidence_norm = _normalize_text(evidence)
+        if not evidence_norm:
+            continue
+        window = 80
+        if len(evidence_norm) >= window:
+            step = 40
+            limit = min(len(evidence_norm) - window, 400)
+            if any(evidence_norm[index : index + window] in retrieved_norm for index in range(0, limit + 1, step)):
+                return True
+        elif evidence_norm in retrieved_norm:
+            return True
+        tokens = [token for token in re.findall(r"[a-z0-9]{4,}", evidence_norm)]
+        if tokens and sum(token in retrieved_tokens for token in tokens) / len(tokens) >= 0.5:
+            return True
+    return False
+
+
+def _document_not_supported(row: dict) -> bool:
+    name = (row.get("doc_name") or "").upper().replace("-", "").replace("_", "")
+    return "8K" in name or "EARNINGS" in name
 
 
 def sample_questions(limit: int = 10, seed: int = SAMPLE_SEED) -> list[dict]:
@@ -224,6 +296,7 @@ def run_eval(limit: int = 10, company: str | None = None, seed: int = SAMPLE_SEE
     naive = HybridIndex()
     naive.load("naive")
     load_default_index()
+    reset_prompt_log()
 
     results = []
     csv_rows = []
@@ -248,6 +321,8 @@ def run_eval(limit: int = 10, company: str | None = None, seed: int = SAMPLE_SEE
         keyword_text = "\n".join(hit.chunk["text"] for hit in keyword_hits)
         embed_text = "\n".join(hit.chunk["text"] for hit in embed_hits)
         hybrid_text = "\n".join(hit.chunk["text"] for hit in hybrid_hits)
+        evidence_texts = _evidence_texts(row)
+        unsupported = _document_not_supported(row)
         finrag_answer = "" if finrag.get("failed") else (finrag.get("answer") or "")
         basic_answer = "" if basic.get("failed") else (basic.get("answer") or "")
         plain_answer = "" if plain.get("failed") else (plain.get("answer") or "")
@@ -256,14 +331,16 @@ def run_eval(limit: int = 10, company: str | None = None, seed: int = SAMPLE_SEE
             "company": row["company"],
             "ticker": ticker,
             "question_type": row.get("question_type"),
+            "doc_name": row.get("doc_name"),
             "question": question,
             "gold": gold,
+            "document_not_supported": unsupported,
             "plain_llm_hit": False if plain.get("failed") else _contains_gold(plain_answer, gold),
-            "basic_rag_retrieval_hit": _contains_gold(basic_text, gold),
+            "basic_rag_retrieval_hit": _retrieval_matches_evidence(basic_text, evidence_texts),
             "basic_rag_hit": False if basic.get("failed") else _contains_gold(basic_answer, gold),
-            "keyword_retrieval_hit": _contains_gold(keyword_text, gold),
-            "embedding_retrieval_hit": _contains_gold(embed_text, gold) if embed_hits else None,
-            "finrag_retrieval_hit": _contains_gold(hybrid_text, gold),
+            "keyword_retrieval_hit": _retrieval_matches_evidence(keyword_text, evidence_texts),
+            "embedding_retrieval_hit": _retrieval_matches_evidence(embed_text, evidence_texts) if embed_hits else None,
+            "finrag_retrieval_hit": _retrieval_matches_evidence(hybrid_text, evidence_texts),
             "finrag_hit": False if finrag.get("failed") else _contains_gold(finrag_answer, gold),
             "plain_mode": plain.get("mode"),
             "basic_mode": basic.get("mode"),
@@ -294,6 +371,7 @@ def run_eval(limit: int = 10, company: str | None = None, seed: int = SAMPLE_SEE
                     "question_type": item["question_type"],
                     "question": question,
                     "gold": gold,
+                    "document_not_supported": unsupported,
                     "system": system,
                     "mode": mode,
                     "failed": failed,
@@ -311,6 +389,9 @@ def run_eval(limit: int = 10, company: str | None = None, seed: int = SAMPLE_SEE
         writer = csv.DictWriter(handle, fieldnames=list(csv_rows[0].keys()) if csv_rows else ["id"])
         writer.writeheader()
         writer.writerows(csv_rows)
+    SAMPLE_CSV.write_text(csv_path.read_text())
+    cutoff = prompt_cutoff_report()
+    unsupported_rows = [item for item in results if item.get("document_not_supported")]
     summary = {
         "n": len(results),
         "seed": seed,
@@ -322,11 +403,22 @@ def run_eval(limit: int = 10, company: str | None = None, seed: int = SAMPLE_SEE
         "embedding_retrieval": _rate(results, "embedding_retrieval_hit"),
         "finrag_retrieval": _rate(results, "finrag_retrieval_hit"),
         "finrag": _rate(results, "finrag_hit"),
-        "csv": str(csv_path),
+        "document_not_supported": len(unsupported_rows),
+        "document_not_supported_ids": [item["id"] for item in unsupported_rows],
+        "prompt_cutoff": {
+            "n_prompts": cutoff["n_prompts"],
+            "num_ctx": cutoff["num_ctx"],
+            "previous_num_ctx": cutoff["previous_num_ctx"],
+            "cut_off_at_previous_ctx": cutoff["cut_off_at_previous_ctx"],
+            "cut_off_at_num_ctx": cutoff["cut_off_at_num_ctx"],
+            "max_prompt_tokens": cutoff["max_prompt_tokens"],
+        },
+        "csv": str(SAMPLE_CSV),
         "note": (
             "10-question sample, not a full FinanceBench score. "
-            "A hit means every gold number appears in the output. "
-            "Retrieval and answers are scored separately. "
+            "Answer hits ignore years, accept negative and -$1561M figures, and allow small rounding. "
+            "Retrieval hits compare retrieved chunks with FinanceBench evidence text. "
+            "Questions that need an 8-K or earnings release are marked document not supported and still count in the score out of 10. "
             "If an LLM call fails, that answer is a miss and is not replaced by the no-LLM path."
         ),
         "results": results,
@@ -361,7 +453,8 @@ def _answer_has_gold(text: str, gold: list[str]) -> bool:
 
 
 def run_demo_eval() -> dict:
-    load_default_index()
+    chunks = json.loads(DEMO_CHUNKS.read_text())
+    INDEX.build(chunks, mode="finrag", name="demo")
     rows = json.loads(DEMO_QUESTIONS.read_text())
     results = []
     for row in rows:

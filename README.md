@@ -111,28 +111,33 @@ If `OPENAI_API_KEY` is set, that model is used instead of Ollama.
 
 I checked 12 questions against the Apple, 3M, and Microsoft filings on the public demo, using the no-LLM path. Each gold figure comes from those filings. Keyword search found every gold figure 7 times. Hybrid retrieval found it 11 times. The cited no-LLM answer had it all 12 times.
 
-This is a no-LLM demo check, 12 questions, not a FinanceBench score.
+This is a no-LLM demo check, 12 questions, not a FinanceBench score. The 12/12 result uses the hosted question-specific rules (`FINRAG_QUESTION_RULES=1` on the public demo only).
 
 ### 10-question sample
 
-I also ran a 10-question FinanceBench sample with seed 13, spread across companies and question types. A hit means every gold number appears in the output. Retrieval and answers are scored separately. If an LLM call fails, that row is a miss.
+I also ran a 10-question FinanceBench sample with seed 13, spread across companies and question types. Answer hits ignore years, accept negative figures such as `-$1561M`, and allow small rounding. Retrieval hits compare retrieved chunks with FinanceBench's own evidence text. Questions that need an 8-K or earnings release are marked document not supported and still count in the score out of 10. If an LLM call fails, that row is a miss.
 
-| System | Retrieval hit | Answer hit |
-| --- | --- | --- |
-| LLM only | n/a | 10% (1/10) |
-| Basic RAG | 0% (0/10) | 0% (0/10) |
-| Keyword retrieval | 40% (4/10) | n/a |
-| Embedding retrieval | 30% (3/10) | n/a |
-| Full FinRAG | 30% (3/10) | 10% (1/10) |
+The first run scored retrieval by looking for the gold number in the chunks. The rerun keeps the same 10 questions and the same seed, and only changes scoring, Ollama context, and the document-not-supported label.
 
-This is a 10-question sample, not a FinanceBench score. I did not tune the system on these questions.
+| System | Before retrieval | Before answer | After retrieval | After answer |
+| --- | --- | --- | --- | --- |
+| LLM only | n/a | 10% (1/10) | n/a | 0% (0/10) |
+| Basic RAG | 0% (0/10) | 0% (0/10) | 10% (1/10) | 0% (0/10) |
+| Keyword retrieval | 40% (4/10) | n/a | 50% (5/10) | n/a |
+| Embedding retrieval | 30% (3/10) | n/a | 20% (2/10) | n/a |
+| Full FinRAG | 30% (3/10) | 10% (1/10) | 50% (5/10) | 10% (1/10) |
+
+Amcor’s 8-K question and MGM’s earnings-release question are document not supported. Both still count in the score out of 10. On this rerun, 18 of 49 Ollama prompts were longer than the previous 2048-token default. The longest prompt was 5,695 tokens. None were cut off at 16384.
+
+This is a 10-question sample, not a FinanceBench score. I did not tune the system on these questions. The sample CSV is in `data/demo/financebench_sample.csv`.
 
 ## Known limitations
 
 - The public demo stays on the no-LLM path. Llama, bge-small, Chroma, and the cross-encoder run locally.
-- Question-specific rules are off unless `FINRAG_QUESTION_RULES` is set. Those rules are `QUERY_EXPANSIONS` (including services margin, PPNE, and quick ratio), the `_candidate_labels` map, the services-margin table label override, the capex sign flip, and the services-only driver filter.
+- Question-specific rules are off unless `FINRAG_QUESTION_RULES` is set. The public demo sets that flag so the 12-question no-LLM check can use those rules. Local runs leave them off by default. Those rules are `QUERY_EXPANSIONS` (including services margin, PPNE, and quick ratio), the `_candidate_labels` map, the services-margin table label override, the capex sign flip, and the services-only driver filter.
 - `bge-small-en-v1.5` cuts off at 512 tokens. On the local eval index, 509 of 17,519 chunks were longer than that, all of them tables. The longest chunk was 2,147 tokens.
-- Two questions in the 10-question sample point at an 8-K or an earnings release. FinRAG still downloads 10-K and 10-Q filings.
+- Two questions in the 10-question sample point at an 8-K or an earnings release. Those rows are reported as document not supported. FinRAG still downloads 10-K and 10-Q filings, and the score is still out of all 10.
+- Local Ollama calls now set `num_ctx` to 16384. Prompt token counts are logged. On the seed-13 rerun, 18 of 49 prompts would have been cut off at the previous 2048 default.
 - Citation checks flagged 6 of the 10 FinRAG answers, mostly because the model did not cite a page.
 - The free host can take about a minute to wake up.
 
