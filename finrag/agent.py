@@ -4,6 +4,7 @@ import json
 import re
 from typing import Any
 
+from finrag.config import QUESTION_RULES
 from finrag.edgar import EdgarClient
 from finrag.llm import chat, provider_status
 from finrag.retrieve import INDEX, Hit
@@ -49,6 +50,7 @@ def answer_question(
     ticker: str | None = None,
     strategy: str = "hybrid_rerank",
     prefer_agent: bool = True,
+    allow_fallback: bool = True,
 ) -> dict[str, Any]:
     detected = ticker.upper() if ticker else _detect_ticker(question)
     status = provider_status()
@@ -56,41 +58,37 @@ def answer_question(
         try:
             result = _agent_answer(question, detected, strategy)
             result["provider"] = status
+            result["mode"] = "llm"
+            result["failed"] = False
             return result
         except Exception as exc:  # noqa: BLE001
-            hits = INDEX.search(question, ticker=detected, strategy=strategy, top_k=8)
-            grounded = _grounded_facts(question, hits, _candidate_labels(question))
-            draft = _compose_answer(question, grounded)
-            if draft:
-                trace = _public_trace(
-                    [
-                        {"step": 1, "kind": "plan", "title": "Plan the filing search", "detail": question},
-                        {"step": 2, "kind": "tool", "title": "search_filings", "detail": f"{len(hits)} passages"},
-                        {"step": 3, "kind": "answer", "title": "Write the cited answer", "detail": draft[:280]},
-                    ]
-                )
-                shown = _select_hits(hits)
+            if not allow_fallback:
                 return {
-                    "answer": draft,
-                    "citations": [_citation_payload(hit) for hit in shown],
-                    "evidence": [_evidence_payload(hit) for hit in shown],
-                    "calculations": [grounded["calculation"]] if grounded.get("calculation") else [],
+                    "answer": "",
+                    "citations": [],
+                    "evidence": [],
+                    "calculations": [],
                     "ticker": detected,
-                    "trace": trace,
-                    "mode": "agent",
-                    "provider": {**status, "note": str(exc)},
-                    "pipeline": _pipeline_payload(detected, shown, strategy, trace),
+                    "trace": [],
+                    "mode": "llm",
+                    "failed": True,
+                    "error": str(exc),
+                    "provider": status,
+                    "pipeline": _pipeline_payload(detected, [], strategy, []),
                 }
+            hits = INDEX.search(question, ticker=detected, strategy=strategy, top_k=8)
             local = _local_answer(question, detected, hits)
             local["provider"] = {**status, "fallback": str(exc)}
             local["pipeline"] = _pipeline_payload(detected, hits, strategy, local.get("trace") or [])
-            local["mode"] = "fallback"
+            local["mode"] = "no-LLM"
+            local["failed"] = False
             return local
     hits = INDEX.search(question, ticker=detected, strategy=strategy, top_k=8)
     result = _local_answer(question, detected, hits)
     result["provider"] = status
     result["pipeline"] = _pipeline_payload(detected, hits, strategy, result.get("trace") or [])
-    result["mode"] = "local"
+    result["mode"] = "no-LLM"
+    result["failed"] = False
     return result
 
 
@@ -119,7 +117,7 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
         )
 
     labels = [str(label) for label in (plan.get("table_labels") or []) if str(label).strip()]
-    if "margin" in question.lower() and "services" in question.lower():
+    if QUESTION_RULES and "margin" in question.lower() and "services" in question.lower():
         labels = ["services"]
     if labels:
         extracted = _read_table(labels, hits, prefer_percent="margin" in question.lower(), question=question)
@@ -203,83 +201,44 @@ def _agent_answer(question: str, ticker: str | None, strategy: str) -> dict[str,
                 }
             )
     else:
-        answer = "I retrieved the filings but could not finish a cited answer."
+        answer = ""
 
-    grounded = _grounded_facts(question, hits, labels)
-    if grounded.get("calculation"):
-        calculations.append(grounded["calculation"])
-        _add_trace(
-            trace,
-            "tool",
-            "calculate",
-            f"{grounded['calculation'].get('detail')} = {grounded['calculation'].get('result')}",
-        )
-    messages.append(
-        {
-            "role": "user",
-            "content": (
-                "Write the final cited answer from these grounded tool results and the evidence. "
-                "Answer only the question. "
-                "If a yearly series is present, list each year and value first. "
-                "If a calculation is present, report that result next. "
-                "For margin changes, use percentage points. "
-                "Include management drivers only if the question asks for them. "
-                "Do not discuss missing calculations or unrelated metrics.\n\n"
-                f"Grounded facts:\n{json.dumps(grounded, indent=2)}"
-            ),
-        }
-    )
-    draft = _compose_answer(question, grounded)
-    rewritten = ""
-    if not draft:
+    if not answer:
         follow = chat(
             [
                 *messages,
                 {
                     "role": "user",
                     "content": (
-                        "Write a concise analyst answer from the grounded facts. "
-                        "Keep every year, figure, calculation, driver, and citation.\n\n"
-                        f"{answer}"
+                        "Write the final cited answer from the retrieved evidence and tool results. "
+                        "Answer only the question. Include a page-level citation for every figure. "
+                        "Do not invent numbers that are not in the evidence."
                     ),
                 },
             ]
         )
-        rewritten = (follow.get("content") or "").strip()
-    if draft:
-        answer = draft
-    elif rewritten and _answer_covers_facts(rewritten, grounded, question):
-        answer = rewritten
-    elif rewritten:
-        answer = rewritten
+        answer = (follow.get("content") or "").strip()
     if not answer:
-        answer = "I retrieved the filings but could not finish a cited answer."
+        raise RuntimeError("The model did not write a cited answer.")
 
     _add_trace(trace, "answer", "Write the cited answer", answer[:280])
     public_trace = _public_trace(trace)
-    shown = _select_hits(hits)
-    public_calcs = []
-    if grounded.get("series"):
-        public_calcs.append(
-            {
-                "label": "read_table",
-                "detail": grounded["series"].get("label"),
-                "result": grounded["series"].get("by_year"),
-                "citation": grounded["series"].get("citation"),
-            }
-        )
-    if grounded.get("calculation"):
-        public_calcs.append(grounded["calculation"])
+    shown = _select_hits(hits, answer=answer)
+    citation_check = _citation_check(answer, hits)
     return {
         "answer": answer,
         "citations": [_citation_payload(hit) for hit in shown],
         "evidence": [_evidence_payload(hit) for hit in shown],
-        "calculations": public_calcs or calculations,
+        "calculations": calculations,
         "ticker": ticker,
         "plan": plan,
         "trace": public_trace,
-        "mode": "agent",
+        "mode": "llm",
         "pipeline": _pipeline_payload(ticker, shown, strategy, public_trace),
+        "retrieved_pages": citation_check["retrieved_pages"],
+        "cited_pages": citation_check["cited_pages"],
+        "citation_ok": citation_check["ok"],
+        "citation_flag": citation_check["flag"],
     }
 
 
@@ -293,7 +252,7 @@ def _grounded_facts(question: str, hits: list[Hit], labels: list[str]) -> dict[s
     if not extracted or len(extracted.get("by_year") or {}) < 2:
         return facts
     series = dict(extracted["by_year"])
-    if any(word in question.lower() for word in ("capital expenditure", "capex")):
+    if QUESTION_RULES and any(word in question.lower() for word in ("capital expenditure", "capex")):
         series = {year: abs(value) for year, value in series.items()}
     years = sorted(series)
     if "three years" in question.lower() and len(years) > 3:
@@ -373,7 +332,7 @@ def _compose_answer(question: str, grounded: dict[str, Any]) -> str:
     label = (grounded.get("series") or {}).get("label") or "Figure"
     if not series:
         return ""
-    if any(word in question.lower() for word in ("capital expenditure", "capex")):
+    if QUESTION_RULES and any(word in question.lower() for word in ("capital expenditure", "capex")):
         series = {year: abs(value) for year, value in series.items()}
         label = "Purchases of property, plant and equipment"
     if "margin" in question.lower() and "margin" not in label.lower():
@@ -577,7 +536,7 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
     if extracted:
         series = dict(extracted["series"])
         citation = extracted["citation"]
-        if any(word in lowered for word in ("capital expenditure", "capex")):
+        if QUESTION_RULES and any(word in lowered for word in ("capital expenditure", "capex")):
             series = {year: abs(value) for year, value in series.items()}
         if "billion" in lowered and series and max(abs(value) for value in series.values()) > 100:
             series = {year: value / 1000 for year, value in series.items()}
@@ -640,14 +599,20 @@ def _local_answer(question: str, ticker: str | None, hits: list[Hit]) -> dict[st
             else "No indexed filings matched this question. Ingest a ticker first."
         )
 
-    shown = _select_hits(hits)
+    answer = " ".join(answer_parts)
+    shown = _select_hits(hits, answer=answer)
+    citation_check = _citation_check(answer, hits)
     return {
-        "answer": " ".join(answer_parts),
+        "answer": answer,
         "citations": [_citation_payload(hit) for hit in shown],
         "evidence": [_evidence_payload(hit) for hit in shown],
         "calculations": calculations,
         "ticker": ticker,
         "extracted": extracted,
+        "retrieved_pages": citation_check["retrieved_pages"],
+        "cited_pages": citation_check["cited_pages"],
+        "citation_ok": citation_check["ok"],
+        "citation_flag": citation_check["flag"],
         "trace": [
             {"step": 1, "kind": "retrieve", "title": "Searched the filings", "detail": f"{len(hits)} passages"},
             {"step": 2, "kind": "answer", "title": "Wrote the answer", "detail": "Used the table values and the calculator"},
@@ -661,7 +626,7 @@ def _extract_metric_series(question: str, hits: list[Hit]) -> dict[str, Any] | N
     table_hits = sorted(table_hits, key=lambda hit: (hit.chunk.get("form") != "10-K", -(hit.chunk.get("fiscal_year") or 0)))
     wants_margin = "margin" in question.lower()
     preferred_labels = labels
-    if wants_margin:
+    if QUESTION_RULES and wants_margin:
         if "services" in question.lower():
             preferred_labels = ["services"]
         elif "operating" in question.lower():
@@ -744,6 +709,8 @@ def _row_choice_score(label: str, text: str, hit: Hit, labels: list[str], questi
 
 
 def _candidate_labels(question: str) -> list[str]:
+    if not QUESTION_RULES:
+        return []
     lowered = question.lower()
     labels = []
     mapping = {
@@ -797,8 +764,11 @@ def _driver_sentences(hits: list[Hit]) -> list[str]:
             if any(word in cleaned.lower() for word in keywords) and 40 <= len(cleaned) <= 420:
                 seen.add(key)
                 sentences.append(f"{cleaned} [{hit.citation()}]")
-    services = [item for item in sentences if "service" in item.lower()]
-    chosen = services or sentences
+    if QUESTION_RULES:
+        services = [item for item in sentences if "service" in item.lower()]
+        chosen = services or sentences
+    else:
+        chosen = sentences
     chosen.sort(key=lambda item: max([int(year) for year in re.findall(r"FY(20\d{2})", item)] or [0]), reverse=True)
     return chosen
 
@@ -819,10 +789,38 @@ def _series_sentence(label: str, series: dict[str, float], years: list[str], cit
     return f"{label} {verb} {body}.{cite}".replace("..", ".")
 
 
-def _select_hits(hits: list[Hit], limit: int = 4) -> list[Hit]:
+def _cited_pages(answer: str) -> list[int]:
+    pages = []
+    for match in re.finditer(r"\bp(?:age)?\.?\s*(\d{1,3})\b", answer or "", flags=re.I):
+        page = int(match.group(1))
+        if page not in pages:
+            pages.append(page)
+    return pages
+
+
+def _citation_check(answer: str, hits: list[Hit]) -> dict[str, Any]:
+    retrieved = sorted({int(hit.chunk["page"]) for hit in hits if hit.chunk.get("page")})
+    cited = _cited_pages(answer)
+    missing = [page for page in cited if page not in retrieved]
+    flag = ""
+    if cited and missing:
+        flag = "Cited page was not in the retrieved evidence: " + ", ".join(f"p.{page}" for page in missing)
+    elif not cited:
+        flag = "The answer did not cite a page."
+    return {
+        "retrieved_pages": retrieved,
+        "cited_pages": cited,
+        "ok": bool(cited) and not missing,
+        "flag": flag,
+    }
+
+
+def _select_hits(hits: list[Hit], limit: int = 4, answer: str = "") -> list[Hit]:
+    cited = set(_cited_pages(answer))
+    ordered = sorted(hits, key=lambda hit: (0 if hit.chunk.get("page") in cited else 1))
     chosen: list[Hit] = []
     seen: set[tuple[str, str]] = set()
-    for hit in hits:
+    for hit in ordered:
         key = (hit.citation(), hit.chunk.get("chunk_type") or "text")
         if key in seen:
             continue

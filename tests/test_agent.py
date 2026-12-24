@@ -1,4 +1,15 @@
-from finrag.agent import _clean_driver, _parse_json, _public_trace, _read_table, _row_choice_score, _series_sentence
+from finrag.agent import (
+    _citation_check,
+    _clean_driver,
+    _compose_answer,
+    _parse_json,
+    _public_trace,
+    _read_table,
+    _row_choice_score,
+    _select_hits,
+    _series_sentence,
+    answer_question,
+)
 from finrag.retrieve import Hit
 
 
@@ -163,3 +174,137 @@ def test_consolidated_net_sales_beats_segment_total():
         question,
     )
     assert consolidated_score > segment_score
+
+
+def _sample_hit():
+    return Hit(
+        chunk={
+            "id": "t1",
+            "ticker": "AAPL",
+            "form": "10-K",
+            "fiscal_year": 2026,
+            "section": "Item 7",
+            "page": 26,
+            "chunk_type": "table",
+            "text": "| Services | 76.2% | 75.4% | 73.9% |",
+            "source_url": "http://example",
+        },
+        score=1.0,
+    )
+
+
+def test_agent_keeps_the_llm_answer(monkeypatch):
+    from finrag import agent as agent_mod
+
+    hit = _sample_hit()
+    monkeypatch.setattr(agent_mod, "provider_status", lambda: {"provider": "ollama", "model": "llama3.1", "ready": True, "agent": True})
+    monkeypatch.setattr(agent_mod.INDEX, "search", lambda *args, **kwargs: [hit])
+    monkeypatch.setattr(agent_mod.INDEX, "indexed_tickers", lambda: ["AAPL"])
+    monkeypatch.setattr(
+        agent_mod,
+        "_plan",
+        lambda question, ticker: {
+            "ticker": "AAPL",
+            "goal": question,
+            "searches": [question],
+            "table_labels": ["Services"],
+            "needs_calculation": False,
+        },
+    )
+    monkeypatch.setattr(
+        agent_mod,
+        "chat",
+        lambda messages, tools=None, json_mode=False: {
+            "content": "The model wrote this cited answer [AAPL 10-K FY2026 Item 7 p.26].",
+            "tool_calls": [],
+        },
+    )
+    monkeypatch.setattr(agent_mod, "_compose_answer", lambda question, grounded: "COMPOSED RULE ANSWER")
+
+    result = answer_question("How did Apple's services margin change?", ticker="AAPL")
+    assert result["mode"] == "llm"
+    assert result["failed"] is False
+    assert result["answer"].startswith("The model wrote this cited answer")
+    assert "COMPOSED RULE ANSWER" not in result["answer"]
+
+
+def test_llm_failure_is_not_counted_as_an_llm_answer(monkeypatch):
+    from finrag import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "provider_status", lambda: {"provider": "ollama", "model": "llama3.1", "ready": True, "agent": True})
+    monkeypatch.setattr(agent_mod, "_agent_answer", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("ollama down")))
+
+    result = answer_question("What was Apple net sales?", ticker="AAPL", allow_fallback=False)
+    assert result["mode"] == "llm"
+    assert result["failed"] is True
+    assert result["answer"] == ""
+    assert "ollama down" in result["error"]
+
+
+def test_no_llm_mode_is_labeled(monkeypatch):
+    from finrag import agent as agent_mod
+
+    hit = _sample_hit()
+    monkeypatch.setattr(agent_mod, "provider_status", lambda: {"provider": "local", "model": "extractive-calculator", "ready": True, "agent": False})
+    monkeypatch.setattr(agent_mod.INDEX, "search", lambda *args, **kwargs: [hit])
+    monkeypatch.setattr(agent_mod.INDEX, "chunks", [hit.chunk])
+
+    result = answer_question("How did Apple's services margin change?", ticker="AAPL")
+    assert result["mode"] == "no-LLM"
+    assert result["failed"] is False
+    assert result["answer"]
+
+
+def test_question_rules_are_off_by_default():
+    from finrag.agent import _candidate_labels
+    from finrag.retrieve import expand_query
+
+    assert expand_query("What is the quick ratio?") == "What is the quick ratio?"
+    assert expand_query("3M FY2018 net PPNE") == "3M FY2018 net PPNE"
+    assert _candidate_labels("How did Apple's services margin change?") == []
+    assert _candidate_labels("What is the year end FY2018 net PPNE for 3M?") == []
+
+
+def test_question_rules_can_be_turned_on(monkeypatch):
+    import finrag.agent as agent_mod
+    import finrag.retrieve as retrieve_mod
+
+    monkeypatch.setattr(retrieve_mod, "QUESTION_RULES", True)
+    monkeypatch.setattr(agent_mod, "QUESTION_RULES", True)
+    assert "inventories" in retrieve_mod.expand_query("What is the quick ratio?")
+    assert "property plant and equipment" in retrieve_mod.expand_query("3M FY2018 net PPNE")
+    assert "services" in agent_mod._candidate_labels("How did Apple's services margin change?")
+    assert any("property, plant and equipment" in label for label in agent_mod._candidate_labels("net PPNE"))
+
+
+def test_first_source_is_the_page_the_answer_cites():
+    first = Hit(
+        chunk={"id": "a", "ticker": "AAPL", "form": "10-K", "fiscal_year": 2026, "section": "Item 8", "page": 31, "chunk_type": "table", "text": "Net sales"},
+        score=1.0,
+    )
+    cited = Hit(
+        chunk={"id": "b", "ticker": "AAPL", "form": "10-K", "fiscal_year": 2026, "section": "Item 7", "page": 26, "chunk_type": "table", "text": "Services margin"},
+        score=0.5,
+    )
+    shown = _select_hits([first, cited], answer="Services margin was 76.20% [AAPL 10-K FY2026 Item 7 p.26].")
+    assert shown[0].chunk["page"] == 26
+    check = _citation_check("Services margin was 76.20% [AAPL 10-K FY2026 Item 7 p.26].", [first, cited])
+    assert check["ok"] is True
+    flagged = _citation_check("The figure is on p.99.", [first, cited])
+    assert flagged["ok"] is False
+    assert "p.99" in flagged["flag"]
+
+
+def test_compose_answer_stays_available_for_no_llm():
+    text = _compose_answer(
+        "How did Apple's services margin change over the last three years?",
+        {
+            "series": {
+                "label": "Services",
+                "by_year": {"2024": 73.9, "2025": 75.4, "2026": 76.2},
+                "citation": "AAPL 10-K FY2026 Item 7 p.26",
+            }
+        },
+    )
+    assert "73.90%" in text
+    assert "p.26" in text

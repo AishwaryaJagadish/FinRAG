@@ -12,7 +12,8 @@ from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.preprocessing import normalize
 
-from finrag.config import INDEX_DIR, TOP_K_RERANK, TOP_K_RETRIEVE
+from finrag.config import INDEX_DIR, QUESTION_RULES, TOP_K_RERANK, TOP_K_RETRIEVE
+from finrag.embeddings import chroma_client, embed_texts, embeddings_available, rerank_pairs, reranker_available
 from finrag.parse import Chunk
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9$%.\-]+")
@@ -44,6 +45,8 @@ QUERY_EXPANSIONS = {
 
 
 def expand_query(query: str) -> str:
+    if not QUESTION_RULES:
+        return query
     lowered = query.lower()
     extras = [expansion for key, expansion in QUERY_EXPANSIONS.items() if key in lowered]
     if extras:
@@ -75,9 +78,13 @@ class HybridIndex:
         self.vectorizer: TfidfVectorizer | None = None
         self.svd: TruncatedSVD | None = None
         self.dense: np.ndarray | None = None
+        self.chroma = None
+        self.index_name = "default"
         self.mode = "finrag"
 
-    def build(self, chunks: list[Chunk] | list[dict], mode: str = "finrag") -> None:
+    def build(self, chunks: list[Chunk] | list[dict], mode: str = "finrag", name: str | None = None) -> None:
+        if name:
+            self.index_name = name
         self.mode = mode
         self.chunks = [chunk.to_dict() if isinstance(chunk, Chunk) else chunk for chunk in chunks]
         corpus = [self._search_text(chunk) for chunk in self.chunks]
@@ -102,11 +109,15 @@ class HybridIndex:
             self.dense = normalize(tfidf.toarray())
         del tfidf
         gc.collect()
+        self._build_embeddings()
 
     def save(self, name: str = "default") -> None:
+        self.index_name = name
         path = INDEX_DIR / name
         path.mkdir(parents=True, exist_ok=True)
         (path / "chunks.json").write_text(json.dumps(self.chunks))
+        if self.chroma is None:
+            self._build_embeddings()
         with (path / "index.pkl").open("wb") as handle:
             pickle.dump(
                 {
@@ -133,6 +144,8 @@ class HybridIndex:
         self.svd = payload["svd"]
         self.dense = payload["dense"]
         self.mode = payload.get("mode", "finrag")
+        self.index_name = name
+        self._load_embeddings()
         return True
 
     def indexed_tickers(self) -> list[str]:
@@ -195,16 +208,22 @@ class HybridIndex:
                 Hit(chunk=self.chunks[i], score=float(dense_scores[i]), dense_rank=rank + 1)
                 for rank, i in enumerate(fused)
             ]
+        if strategy == "embedding":
+            return self._embedding_hits(query, candidate_ids, top_k)
 
+        embed_ranked = self._embedding_ranked(query, candidate_ids) if strategy in {"hybrid_embed", "hybrid_rerank"} else []
         rrf: dict[int, float] = {}
         keyword_rank = {idx: rank + 1 for rank, idx in enumerate(keyword_ranked)}
         dense_rank = {idx: rank + 1 for rank, idx in enumerate(dense_ranked)}
-        for idx in set(keyword_ranked) | set(dense_ranked):
+        embed_rank = {idx: rank + 1 for rank, idx in enumerate(embed_ranked)}
+        for idx in set(keyword_ranked) | set(dense_ranked) | set(embed_ranked):
             score = 0.0
             if idx in keyword_rank:
                 score += 1.0 / (60 + keyword_rank[idx])
             if idx in dense_rank:
                 score += 1.0 / (60 + dense_rank[idx])
+            if idx in embed_rank:
+                score += 1.0 / (60 + embed_rank[idx])
             rrf[idx] = score
         fused_ids = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K_RETRIEVE]
         hits = [
@@ -222,6 +241,17 @@ class HybridIndex:
         return self._ensure_text_mix(query, reranked, top_k)
 
     def rerank(self, query: str, hits: list[Hit]) -> list[Hit]:
+        if reranker_available() and hits:
+            scores = rerank_pairs(query, [self._search_text(hit.chunk) for hit in hits])
+            reranked = []
+            for hit, score in zip(hits, scores):
+                hit.rerank_score = score
+                reranked.append(hit)
+            reranked.sort(key=lambda item: item.rerank_score or 0.0, reverse=True)
+            return reranked
+        return self._heuristic_rerank(query, hits)
+
+    def _heuristic_rerank(self, query: str, hits: list[Hit]) -> list[Hit]:
         query_tokens = set(tokenize(query))
         wants_numbers = bool(NUMBER_RE.search(query)) or any(
             word in query.lower()
@@ -276,6 +306,74 @@ class HybridIndex:
         extras = [hit for hit in text_hits if hit not in selected][:2]
         mixed = selected[: max(0, top_k - len(extras))] + extras
         return mixed[:top_k]
+
+    def _build_embeddings(self) -> None:
+        if not embeddings_available() or not self.chunks:
+            self.chroma = None
+            return
+        path = INDEX_DIR / self.index_name / "chroma"
+        path.mkdir(parents=True, exist_ok=True)
+        client = chroma_client(str(path))
+        name = f"chunks_{self.index_name}"
+        try:
+            client.delete_collection(name)
+        except Exception:  # noqa: BLE001
+            pass
+        collection = client.get_or_create_collection(name=name, metadata={"hnsw:space": "cosine"})
+        texts = [self._search_text(chunk) for chunk in self.chunks]
+        batch = 64
+        for start in range(0, len(texts), batch):
+            piece = texts[start : start + batch]
+            ids = [f"{i}:{self.chunks[i]['id']}" for i in range(start, start + len(piece))]
+            collection.add(ids=ids, embeddings=embed_texts(piece), documents=piece)
+        self.chroma = collection
+
+    def _load_embeddings(self) -> None:
+        if not embeddings_available():
+            self.chroma = None
+            return
+        path = INDEX_DIR / self.index_name / "chroma"
+        if not path.exists():
+            self._build_embeddings()
+            return
+        try:
+            client = chroma_client(str(path))
+            self.chroma = client.get_collection(f"chunks_{self.index_name}")
+            if self.chroma.count() != len(self.chunks):
+                self._build_embeddings()
+        except Exception:  # noqa: BLE001
+            self._build_embeddings()
+
+    def _embedding_ranked(self, query: str, candidate_ids: list[int]) -> list[int]:
+        if self.chroma is None:
+            return []
+        allowed = set(candidate_ids)
+        try:
+            count = self.chroma.count()
+        except Exception:  # noqa: BLE001
+            self._load_embeddings()
+            if self.chroma is None:
+                return []
+            count = self.chroma.count()
+        result = self.chroma.query(query_embeddings=embed_texts([query]), n_results=min(TOP_K_RETRIEVE * 2, max(1, count)))
+        ranked = []
+        for chroma_id in (result.get("ids") or [[]])[0]:
+            try:
+                index = int(str(chroma_id).split(":", 1)[0])
+            except ValueError:
+                continue
+            if index in allowed:
+                ranked.append(index)
+            if len(ranked) >= TOP_K_RETRIEVE:
+                break
+        return ranked
+
+    def _embedding_hits(self, query: str, candidate_ids: list[int], top_k: int) -> list[Hit]:
+        ranked = self._embedding_ranked(query, candidate_ids)[:top_k]
+        return [
+            Hit(chunk=self.chunks[i], score=float(TOP_K_RETRIEVE - rank), dense_rank=rank + 1)
+            for rank, i in enumerate(ranked)
+        ]
 
     def _dense_scores(self, query: str) -> np.ndarray:
         assert self.vectorizer is not None and self.dense is not None

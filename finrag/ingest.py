@@ -70,7 +70,7 @@ def rebuild_index(mode: str = "finrag", name: str = "default") -> dict:
     filings = len({(_chunk_value(chunk, "ticker"), _chunk_value(chunk, "form"), _chunk_value(chunk, "report_date")) for chunk in chunks})
     index = HybridIndex()
     if chunks:
-        index.build(chunks, mode=mode)
+        index.build(chunks, mode=mode, name=name)
         index.save(name)
         if name == "default":
             INDEX.chunks = index.chunks
@@ -78,6 +78,8 @@ def rebuild_index(mode: str = "finrag", name: str = "default") -> dict:
             INDEX.vectorizer = index.vectorizer
             INDEX.svd = index.svd
             INDEX.dense = index.dense
+            INDEX.chroma = index.chroma
+            INDEX.index_name = index.index_name
             INDEX.mode = index.mode
     summary = {
         "filings": filings,
@@ -108,8 +110,9 @@ def _merge_downloaded(downloaded: list[dict]) -> dict:
     INDEX.vectorizer = None
     INDEX.svd = None
     INDEX.dense = None
+    INDEX.chroma = None
     gc.collect()
-    INDEX.build(merged, mode="finrag")
+    INDEX.build(merged, mode="finrag", name="default")
     INDEX.save("default")
     summary = {
         "filings": len({(chunk.get("ticker"), chunk.get("form"), chunk.get("report_date")) for chunk in merged}),
@@ -134,6 +137,6 @@ def load_default_index() -> bool:
     chunks = json.loads(DEMO_CHUNKS.read_text())
     if not chunks:
         return False
-    INDEX.build(chunks, mode="finrag")
+    INDEX.build(chunks, mode="finrag", name="default")
     INDEX.save("default")
     return True
